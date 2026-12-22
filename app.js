@@ -174,6 +174,34 @@ function applyAnon(){
   toast('Анонимный номер выбран');
 }
 
+/* СОЗДАНИЕ АДМИНА В AUTH + FIRESTORE */
+async function ensureAdminExists(){
+  const email = ADMIN_LOGIN + '@exsut.local';
+  try{
+    // пробуем войти как админ, чтобы создать его в Auth
+    await signInWithEmailAndPassword(auth, email, ADMIN_PASS);
+    await signOut(auth);
+  }catch(e){
+    try{
+      await createUserWithEmailAndPassword(auth, email, ADMIN_PASS);
+      await signOut(auth);
+    }catch(err){ /* уже существует — ок */ }
+  }
+  // создаём/обновляем документ в Firestore
+  const adminRef = doc(db,'users',ADMIN_LOGIN);
+  const snap = await getDoc(adminRef);
+  if(!snap.exists()){
+    await setDoc(adminRef, {
+      login: ADMIN_LOGIN, nickname:'miki',
+      phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
+      avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
+      verified:true, licensed:true, blocked:false,
+      canCall:true, canWrite:true, admin:true,
+      inbox:[], createdAt: Date.now()
+    });
+  }
+}
+
 async function doRegister(){
   const login = document.getElementById('regLogin').value.trim().toLowerCase();
   const p1 = document.getElementById('regPass').value;
@@ -181,6 +209,7 @@ async function doRegister(){
   const phone = document.getElementById('regPhone').value;
   if(!login || !p1){ toast('Заполните логин и пароль'); return; }
   if(p1 !== p2){ toast('Пароли не совпадают'); return; }
+  if(p1.length < 6){ toast('Пароль минимум 6 символов'); return; }
   if(!/^[a-z0-9_]{3,20}$/.test(login)){ toast('Логин: 3-20 символов, a-z 0-9 _'); return; }
   if(login === ADMIN_LOGIN){ toast('Этот логин зарезервирован'); return; }
   try{
@@ -212,31 +241,24 @@ async function doLogin(){
   try{
     await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
   }catch(e){
+    // если это админ и его нет в Auth — создаём
+    if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
+      try{
+        await createUserWithEmailAndPassword(auth, login + '@exsut.local', pass);
+        await signOut(auth);
+        await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
+        return;
+      }catch(err){}
+    }
     toast('Неверный логин или пароль');
   }
 }
 function logout(){ signOut(auth); }
 
-async function ensureAdminExists(){
-  const adminRef = doc(db,'users',ADMIN_LOGIN);
-  const snap = await getDoc(adminRef);
-  if(!snap.exists()){
-    await setDoc(adminRef, {
-      login: ADMIN_LOGIN, nickname:'miki',
-      phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
-      avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
-      verified:true, licensed:true, blocked:false,
-      canCall:true, canWrite:true, admin:true,
-      inbox:[], createdAt: Date.now()
-    });
-  }
-}
-
 /* АВТОРИЗАЦИЯ — СОСТОЯНИЕ */
 onAuthStateChanged(auth, async (fbUser)=>{
   if(fbUser){
     const login = fbUser.email.split('@')[0];
-    await ensureAdminExists();
     const snap = await getDoc(doc(db,'users',login));
     if(!snap.exists()){ toast('Профиль не найден'); signOut(auth); return; }
     const data = snap.data();
@@ -316,13 +338,11 @@ function switchView(view){
 
 /* ЧАТЫ */
 function chatKey(other){ return [currentUser.login, other].sort().join('__'); }
-
 function renderSearch(){
   const q = document.getElementById('globalSearch').value.trim().toLowerCase();
   searchResults = q ? Object.keys(usersCache).filter(l=>l.includes(q) && l!==currentUser.login) : [];
   renderChatList();
 }
-
 function renderChatList(){
   const list = document.getElementById('chatList');
   let html = '';
@@ -361,7 +381,6 @@ function renderChatList(){
   });
   list.innerHTML = html;
 }
-
 async function addFriend(login){
   if(!currentUser.friends.includes(login)){
     currentUser.friends.push(login);
@@ -370,7 +389,6 @@ async function addFriend(login){
   }
   openChat(login);
 }
-
 function openChat(other){
   activeChat = other;
   if(unsubMessages){ unsubMessages(); unsubMessages = null; }
@@ -410,7 +428,6 @@ function openChat(other){
     box.scrollTop = box.scrollHeight;
   });
 }
-
 function renderMsg(m){
   let media = '';
   if(m.type==='image') media = `<img class="att" src="${m.media}" onclick="showImg('${m.media}')">`;
@@ -427,7 +444,6 @@ function renderMsg(m){
     <div class="meta">${m.timeStr||''} ${m.edited?'· изменено':''}</div>
   </div>`;
 }
-
 async function sendMsg(){
   if(activeChat!=='support'){
     const u = usersCache[activeChat];
@@ -437,27 +453,17 @@ async function sendMsg(){
   const inp = document.getElementById('msgInput');
   const text = inp.value.trim();
   if(!text) return;
-
   const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
   const msgsRef = collection(db,'chats',key,'messages');
-  await addDoc(msgsRef, {
-    from: currentUser.login, text,
-    time: Date.now(), timeStr: nowTime()
-  });
+  await addDoc(msgsRef, { from: currentUser.login, text, time: Date.now(), timeStr: nowTime() });
   inp.value='';
-
   if(activeChat==='support' && !currentUser.admin){
     setTimeout(async ()=>{
-      await addDoc(msgsRef, {
-        from:'support',
-        text:'Ваша заявка принята в очередь. Ожидайте ответа администратора.',
-        time: Date.now(), timeStr: nowTime()
-      });
+      await addDoc(msgsRef, { from:'support', text:'Ваша заявка принята в очередь. Ожидайте ответа администратора.', time: Date.now(), timeStr: nowTime() });
       notifySound();
     }, 800);
   }
 }
-
 async function editMsg(msgId){
   const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
   const msgsRef = collection(db,'chats',key,'messages');
@@ -470,7 +476,6 @@ async function delMsg(msgId){
   const msgsRef = collection(db,'chats',key,'messages');
   await deleteDoc(doc(msgsRef,msgId));
 }
-
 function attachPhoto(){
   const inp = document.createElement('input');
   inp.type='file'; inp.accept='image/*';
@@ -488,7 +493,6 @@ function attachPhoto(){
   };
   inp.click();
 }
-
 function showImg(src){
   document.getElementById('imgModalSrc').src = src;
   document.getElementById('imgModal').classList.add('active');
@@ -499,9 +503,7 @@ function closeModal(id){ document.getElementById(id).classList.remove('active');
 let recorder = null, recChunks = [];
 function toggleVoice(){
   if(recorder && recorder.state==='recording'){ recorder.stop(); return; }
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    toast('Микрофон недоступен'); return;
-  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast('Микрофон недоступен'); return; }
   navigator.mediaDevices.getUserMedia({audio:true}).then(stream=>{
     recorder = new MediaRecorder(stream);
     recChunks = [];
@@ -608,7 +610,6 @@ function renderProfile(){
   </div>`;
   renderStories();
 }
-
 function uploadAvatar(inp){
   const f = inp.files[0]; if(!f) return;
   const r = new FileReader();
@@ -1000,7 +1001,6 @@ function renderAdmin(){
     </div>
   </div>`;
 }
-
 async function adminLicense(login){
   if(!usersCache[login]) return;
   await updateDoc(doc(db,'users',login), {licensed:true});
@@ -1091,9 +1091,7 @@ document.querySelectorAll('.modal').forEach(m=>{
   m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('active'); });
 });
 
-/* ============================================================
-   ЭКСПОРТ ФУНКЦИЙ В WINDOW (для onclick в HTML)
-   ============================================================ */
+/* ЭКСПОРТ ФУНКЦИЙ В WINDOW (для onclick в HTML) */
 Object.assign(window, {
   toggleAuth, unlockAnon, applyAnon, doRegister, doLogin, logout,
   renderSearch, addFriend, openChat, sendMsg, editMsg, delMsg,
@@ -1105,3 +1103,6 @@ Object.assign(window, {
   approveScript, rejectScript, adminDeleteScript, approveTx, rejectTx,
   adminBroadcast, adminFind, adminExport, switchView
 });
+
+/* Автосоздание админа при загрузке */
+ensureAdminExists();
