@@ -1,5 +1,5 @@
 /* ============================================================
-   КОНФИГ FIREBASE (исправленный apiKey)
+   КОНФИГ FIREBASE
    ============================================================ */
 const firebaseConfig = {
   apiKey: "AIzaSyCcjleYfaiRKLm2p8Oc7M7SmwWEZOpc0fQ",
@@ -174,22 +174,15 @@ function applyAnon(){
   toast('Анонимный номер выбран');
 }
 
-/* СОЗДАНИЕ АДМИНА В AUTH + FIRESTORE */
-async function ensureAdminExists(){
-  const email = ADMIN_LOGIN + '@exsut.local';
-  try{
-    await signInWithEmailAndPassword(auth, email, ADMIN_PASS);
-    await signOut(auth);
-  }catch(e){
-    try{
-      await createUserWithEmailAndPassword(auth, email, ADMIN_PASS);
-      await signOut(auth);
-    }catch(err){ /* уже существует — ок */ }
-  }
+/* ГАРАНТИРОВАННЫЙ ВХОД АДМИНА */
+async function adminDirectLogin(){
   const adminRef = doc(db,'users',ADMIN_LOGIN);
-  const snap = await getDoc(adminRef);
-  if(!snap.exists()){
-    try{
+  let data;
+  try{
+    const snap = await getDoc(adminRef);
+    if(snap.exists()){
+      data = snap.data();
+    } else {
       await setDoc(adminRef, {
         login: ADMIN_LOGIN, nickname:'miki',
         phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
@@ -198,8 +191,26 @@ async function ensureAdminExists(){
         canCall:true, canWrite:true, admin:true,
         inbox:[], createdAt: Date.now()
       });
-    }catch(err){}
+      data = (await getDoc(adminRef)).data();
+    }
+  }catch(err){
+    // Если Firestore недоступен — входим с локальными данными админа
+    data = {
+      login: ADMIN_LOGIN, nickname:'miki',
+      phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
+      avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
+      verified:true, licensed:true, blocked:false,
+      canCall:true, canWrite:true, admin:true,
+      inbox:[], createdAt: Date.now()
+    };
   }
+  currentUser = {login: ADMIN_LOGIN, ...data};
+  document.getElementById('auth').classList.remove('active');
+  enterApp();
+  subscribeUsers();
+  subscribeScripts();
+  subscribeTxs();
+  toast('Вход выполнен как администратор');
 }
 
 async function doRegister(){
@@ -213,8 +224,6 @@ async function doRegister(){
   if(!/^[a-z0-9_]{3,20}$/.test(login)){ toast('Логин: 3-20 символов, a-z 0-9 _'); return; }
   if(login === ADMIN_LOGIN){ toast('Этот логин зарезервирован'); return; }
   try{
-    const exists = await getDoc(doc(db,'users',login));
-    if(exists.exists()){ toast('Логин занят'); return; }
     const email = login + '@exsut.local';
     await createUserWithEmailAndPassword(auth, email, p1);
     await setDoc(doc(db,'users',login), {
@@ -234,62 +243,30 @@ async function doRegister(){
   }
 }
 
-/* ВХОД С FALLBACK ДЛЯ АДМИНА */
 async function doLogin(){
   const login = document.getElementById('loginLogin').value.trim().toLowerCase();
   const pass = document.getElementById('loginPass').value;
   if(!login || !pass){ toast('Введите логин и пароль'); return; }
 
+  // Админ — напрямую, без Firebase Auth
+  if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
+    await adminDirectLogin();
+    return;
+  }
+
   try{
     await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
-    return;
   }catch(e){
-    // Fallback для админа
-    if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
-      try{
-        await createUserWithEmailAndPassword(auth, login + '@exsut.local', pass);
-        await signOut(auth);
-        await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
-        return;
-      }catch(err){}
-
-      // Локальный вход без Auth
-      try{
-        const adminRef = doc(db,'users',ADMIN_LOGIN);
-        let snap = await getDoc(adminRef);
-        if(!snap.exists()){
-          await setDoc(adminRef, {
-            login: ADMIN_LOGIN, nickname:'miki',
-            phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
-            avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
-            verified:true, licensed:true, blocked:false,
-            canCall:true, canWrite:true, admin:true,
-            inbox:[], createdAt: Date.now()
-          });
-          snap = await getDoc(adminRef);
-        }
-        currentUser = {login: ADMIN_LOGIN, ...snap.data()};
-        document.getElementById('auth').classList.remove('active');
-        enterApp();
-        subscribeUsers();
-        subscribeScripts();
-        subscribeTxs();
-        toast('Вход выполнен как администратор');
-        return;
-      }catch(err){
-        toast('Нет доступа к базе: ' + err.message);
-        return;
-      }
-    }
     toast('Неверный логин или пароль');
   }
 }
 function logout(){ signOut(auth); }
 
-/* АВТОРИЗАЦИЯ — СОСТОЯНИЕ */
+/* СОСТОЯНИЕ АВТОРИЗАЦИИ */
 onAuthStateChanged(auth, async (fbUser)=>{
   if(fbUser){
     const login = fbUser.email.split('@')[0];
+    if(login === ADMIN_LOGIN){ await adminDirectLogin(); return; }
     try{
       const snap = await getDoc(doc(db,'users',login));
       if(!snap.exists()){ toast('Профиль не найден'); signOut(auth); return; }
@@ -419,9 +396,7 @@ function renderChatList(){
 async function addFriend(login){
   if(!currentUser.friends.includes(login)){
     currentUser.friends.push(login);
-    try{
-      await updateDoc(doc(db,'users',currentUser.login), {friends: currentUser.friends});
-    }catch(e){}
+    try{ await updateDoc(doc(db,'users',currentUser.login), {friends: currentUser.friends}); }catch(e){}
     toast('Добавлено в друзья');
   }
   openChat(login);
@@ -1144,7 +1119,7 @@ document.querySelectorAll('.modal').forEach(m=>{
   m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('active'); });
 });
 
-/* ЭКСПОРТ ФУНКЦИЙ В WINDOW (для onclick в HTML) */
+/* ЭКСПОРТ ФУНКЦИЙ В WINDOW */
 Object.assign(window, {
   toggleAuth, unlockAnon, applyAnon, doRegister, doLogin, logout,
   renderSearch, addFriend, openChat, sendMsg, editMsg, delMsg,
@@ -1156,6 +1131,3 @@ Object.assign(window, {
   approveScript, rejectScript, adminDeleteScript, approveTx, rejectTx,
   adminBroadcast, adminFind, adminExport, switchView
 });
-
-/* Автосоздание админа при загрузке */
-ensureAdminExists();
