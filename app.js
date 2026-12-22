@@ -1,6 +1,16 @@
 /* ============================================================
-   КОНФИГ
+   КОНФИГ FIREBASE
    ============================================================ */
+const firebaseConfig = {
+  apiKey: "AIzaSyCcjleYfaIRKLm2p8Oc7M7SmwWEZ0pc0fQ",
+  authDomain: "script-exsut.firebaseapp.com",
+  projectId: "script-exsut",
+  storageBucket: "script-exsut.firebasestorage.app",
+  messagingSenderId: "541833856320",
+  appId: "1:541833856320:web:826d640f024a368a0e26a5",
+  measurementId: "G-MMSCCG5LTM"
+};
+
 const ADMIN_LOGIN = 'miki';
 const ADMIN_PASS  = 'artemiliked';
 const ANON_PASS   = 'artemiliked';
@@ -8,26 +18,37 @@ const LICENSE_PRICE = 150;
 const CARD_NUMBER = '2202 2033 2444 5555';
 const CARD_BANK = 'Сбербанк';
 const CARD_NAME = 'Иван Иванов';
-
 const BACKGROUND_IMAGE = `url("graveyard.jpg")`;
 
-/* ============================================================
-   ХРАНИЛИЩЕ
-   ============================================================ */
-const DB = {
-  get(k, d){ try{ const v = localStorage.getItem('sx_'+k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
-  set(k, v){ localStorage.setItem('sx_'+k, JSON.stringify(v)); }
-};
-let users   = DB.get('users', {});
-let chats   = DB.get('chats', {});
-let scripts = DB.get('scripts', []);
-let txs     = DB.get('txs', []);
-let session = DB.get('session', null);
-let currentUser = null;
-let activeChat = null;
-let callState = { active:false, type:null, stream:null, timer:null };
+/* FIREBASE */
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import {
+  getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  onAuthStateChanged, signOut
+} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+import {
+  getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc,
+  collection, addDoc, onSnapshot, query, orderBy
+} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
-/* Звук */
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+const db = getFirestore(fbApp);
+
+/* СОСТОЯНИЕ */
+let currentUser = null;
+let usersCache = {};
+let activeChat = null;
+let unsubMessages = null;
+let unsubUsers = null;
+let unsubScripts = null;
+let unsubTxs = null;
+let callState = { active:false, type:null, stream:null };
+let searchResults = [];
+let scriptsCache = [];
+let txsCache = [];
+
+/* ЗВУК */
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
 let audioCtx = null;
 function beep(freq=880, dur=0.15, type='sine'){
@@ -50,12 +71,16 @@ function toast(text){
   document.getElementById('toast').appendChild(t);
   setTimeout(()=>t.remove(), 3500);
 }
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function nowTime(){
+  const d = new Date();
+  return d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0');
+}
 
-/* ============================================================
-   ЗАГРУЗКА (5 секунд)
-   ============================================================ */
+/* ЗАГРУЗКА */
 document.getElementById('loaderBg').style.setProperty('--bgimg', BACKGROUND_IMAGE);
-
 (function createEyes(){
   const layer = document.getElementById('eyeLayer');
   for(let i=0;i<7;i++){
@@ -84,19 +109,13 @@ const loadTimer = setInterval(()=>{
   if(loadProgress >= 100){
     loadProgress = 100;
     clearInterval(loadTimer);
-    setTimeout(()=>{
-      document.getElementById('loader').style.display='none';
-      if(session && users[session]){ currentUser = users[session]; enterApp(); }
-      else { document.getElementById('auth').classList.add('active'); }
-    }, 400);
+    setTimeout(()=>{ document.getElementById('loader').style.display='none'; }, 400);
   }
   document.getElementById('loadBar').style.width = loadProgress+'%';
   document.getElementById('loadPct').textContent = Math.floor(loadProgress)+'%';
 }, 100);
 
-/* ============================================================
-   СТРАНЫ
-   ============================================================ */
+/* СТРАНЫ */
 const COUNTRIES = [
   {flag:'🇷🇺', code:'+7', name:'Россия'},
   {flag:'🇺🇸', code:'+1', name:'США'},
@@ -136,9 +155,7 @@ function genPhone(){
 countrySel.addEventListener('change', genPhone);
 genPhone();
 
-/* ============================================================
-   АВТОРИЗАЦИЯ
-   ============================================================ */
+/* АВТОРИЗАЦИЯ */
 function toggleAuth(mode){
   document.getElementById('loginForm').classList.toggle('hidden', mode!=='login');
   document.getElementById('regForm').classList.toggle('hidden', mode!=='reg');
@@ -156,50 +173,120 @@ function applyAnon(){
   document.getElementById('regPhone').value = '🕶️ ' + val;
   toast('Анонимный номер выбран');
 }
-function doRegister(){
+
+async function doRegister(){
   const login = document.getElementById('regLogin').value.trim().toLowerCase();
   const p1 = document.getElementById('regPass').value;
   const p2 = document.getElementById('regPass2').value;
   const phone = document.getElementById('regPhone').value;
   if(!login || !p1){ toast('Заполните логин и пароль'); return; }
   if(p1 !== p2){ toast('Пароли не совпадают'); return; }
-  if(users[login]){ toast('Логин занят'); return; }
   if(!/^[a-z0-9_]{3,20}$/.test(login)){ toast('Логин: 3-20 символов, a-z 0-9 _'); return; }
-
-  users[login] = {
-    login, password:p1, nickname:login, phone,
-    avatar:'', bg:'', bio:'', stories:[], friends:[],
-    verified:false, licensed:false, blocked:false,
-    canCall:true, canWrite:true, admin:false,
-    numbers:[], inbox:[],
-    createdAt: Date.now()
-  };
-  DB.set('users', users);
-  toast('Аккаунт создан! Войдите.');
-  toggleAuth('login');
-  document.getElementById('loginLogin').value = login;
+  if(login === ADMIN_LOGIN){ toast('Этот логин зарезервирован'); return; }
+  try{
+    const exists = await getDoc(doc(db,'users',login));
+    if(exists.exists()){ toast('Логин занят'); return; }
+    const email = login + '@exsut.local';
+    await createUserWithEmailAndPassword(auth, email, p1);
+    await setDoc(doc(db,'users',login), {
+      login, nickname:login, phone,
+      avatar:'', bg:'', bio:'', stories:[], friends:[],
+      verified:false, licensed:false, blocked:false,
+      canCall:true, canWrite:true, admin:false,
+      numbers:[], inbox:[],
+      createdAt: Date.now()
+    });
+    await signOut(auth);
+    toast('Аккаунт создан! Войдите.');
+    toggleAuth('login');
+    document.getElementById('loginLogin').value = login;
+  }catch(e){
+    toast('Ошибка: ' + (e.code === 'auth/email-already-in-use' ? 'логин занят' : e.message));
+  }
 }
-function doLogin(){
+
+async function doLogin(){
   const login = document.getElementById('loginLogin').value.trim().toLowerCase();
   const pass = document.getElementById('loginPass').value;
-  const u = users[login];
-  if(!u){ toast('Аккаунт не найден'); return; }
-  if(u.password !== pass){ toast('Неверный пароль'); return; }
-  if(u.blocked){ toast('Аккаунт заблокирован'); return; }
-  session = login; DB.set('session', session);
-  currentUser = u;
-  document.getElementById('auth').classList.remove('active');
-  enterApp();
+  if(!login || !pass){ toast('Введите логин и пароль'); return; }
+  try{
+    await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
+  }catch(e){
+    toast('Неверный логин или пароль');
+  }
+}
+function logout(){ signOut(auth); }
+
+async function ensureAdminExists(){
+  const adminRef = doc(db,'users',ADMIN_LOGIN);
+  const snap = await getDoc(adminRef);
+  if(!snap.exists()){
+    await setDoc(adminRef, {
+      login: ADMIN_LOGIN, nickname:'miki',
+      phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
+      avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
+      verified:true, licensed:true, blocked:false,
+      canCall:true, canWrite:true, admin:true,
+      inbox:[], createdAt: Date.now()
+    });
+  }
 }
 
-/* ============================================================
-   ВХОД В ПРИЛОЖЕНИЕ
-   ============================================================ */
+/* АВТОРИЗАЦИЯ — СОСТОЯНИЕ */
+onAuthStateChanged(auth, async (fbUser)=>{
+  if(fbUser){
+    const login = fbUser.email.split('@')[0];
+    await ensureAdminExists();
+    const snap = await getDoc(doc(db,'users',login));
+    if(!snap.exists()){ toast('Профиль не найден'); signOut(auth); return; }
+    const data = snap.data();
+    if(data.blocked){ toast('Аккаунт заблокирован'); signOut(auth); return; }
+    currentUser = {login, ...data};
+    document.getElementById('auth').classList.remove('active');
+    enterApp();
+    subscribeUsers();
+    subscribeScripts();
+    subscribeTxs();
+  } else {
+    currentUser = null;
+    document.getElementById('app').classList.remove('active');
+    document.getElementById('auth').classList.add('active');
+  }
+});
+
+/* ПОДПИСКИ */
+function subscribeUsers(){
+  if(unsubUsers) unsubUsers();
+  unsubUsers = onSnapshot(collection(db,'users'), snap=>{
+    usersCache = {};
+    snap.forEach(d=>{ usersCache[d.id] = d.data(); });
+    renderChatList();
+    if(document.getElementById('mainArea').innerHTML.includes('История игроков')) renderAdmin();
+  });
+}
+function subscribeScripts(){
+  if(unsubScripts) unsubScripts();
+  unsubScripts = onSnapshot(collection(db,'scripts'), snap=>{
+    scriptsCache = [];
+    snap.forEach(d=>scriptsCache.push({id:d.id, ...d.data()}));
+    if(document.getElementById('scriptList')) renderScriptList();
+    if(document.getElementById('mainArea').innerHTML.includes('Заявки на скрипты')) renderAdmin();
+  });
+}
+function subscribeTxs(){
+  if(unsubTxs) unsubTxs();
+  unsubTxs = onSnapshot(collection(db,'txs'), snap=>{
+    txsCache = [];
+    snap.forEach(d=>txsCache.push({id:d.id, ...d.data()}));
+    if(document.getElementById('mainArea').innerHTML.includes('Транзакции игроков')) renderAdmin();
+  });
+}
+
+/* ВХОД */
 function enterApp(){
   document.getElementById('app').classList.add('active');
   renderNav();
   openChat('support');
-  renderChatList();
 }
 function renderNav(){
   const nav = document.getElementById('nav');
@@ -218,7 +305,6 @@ function renderNav(){
 function switchView(view){
   document.querySelectorAll('#nav button').forEach(b=>
     b.classList.toggle('active', b.dataset.view===view));
-  const area = document.getElementById('mainArea');
   document.getElementById('topbar').style.display='none';
   if(view==='chats'){ renderChatList(); openChat(activeChat||'support'); }
   else if(view==='profile') renderProfile();
@@ -228,32 +314,15 @@ function switchView(view){
   else if(view==='admin') renderAdmin();
 }
 
-/* ============================================================
-   ЧАТЫ
-   ============================================================ */
-function chatKey(other){
-  const a = currentUser.login, b = other;
-  return [a,b].sort().join('__');
-}
-function getMsgs(other){
-  if(other==='support') return chats['support_'+currentUser.login] || [];
-  return chats[chatKey(other)] || [];
-}
-function saveMsgs(other, arr){
-  if(other==='support') chats['support_'+currentUser.login] = arr;
-  else chats[chatKey(other)] = arr;
-  DB.set('chats', chats);
-}
+/* ЧАТЫ */
+function chatKey(other){ return [currentUser.login, other].sort().join('__'); }
 
-let searchResults = [];
 function renderSearch(){
   const q = document.getElementById('globalSearch').value.trim().toLowerCase();
-  searchResults = q ? Object.keys(users).filter(l=>l.includes(q) && l!==currentUser.login) : [];
+  searchResults = q ? Object.keys(usersCache).filter(l=>l.includes(q) && l!==currentUser.login) : [];
   renderChatList();
 }
-function escapeHtml(s){
-  return String(s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-}
+
 function renderChatList(){
   const list = document.getElementById('chatList');
   let html = '';
@@ -268,7 +337,7 @@ function renderChatList(){
   if(searchResults.length){
     html += `<div style="padding:8px 14px;font-size:11px;color:#d98b8b;letter-spacing:1px">НАЙДЕНЫ ИГРОКИ</div>`;
     searchResults.forEach(l=>{
-      const u = users[l];
+      const u = usersCache[l];
       html += `<div class="chat-item" onclick="openChat('${l}')">
         <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||l)[0].toUpperCase()}</div>
         <div class="chat-meta">
@@ -280,53 +349,45 @@ function renderChatList(){
     });
   }
 
-  const otherChats = Object.keys(chats).filter(k=>{
-    if(k.startsWith('support_')) return false;
-    return k.includes(currentUser.login);
-  });
-  const seen = new Set();
-  otherChats.forEach(k=>{
-    const other = k.split('__').find(x=>x!==currentUser.login);
-    if(!other || seen.has(other)) return;
-    seen.add(other);
-    const u = users[other]; if(!u) return;
-    const msgs = chats[k]||[];
-    const last = msgs[msgs.length-1];
+  (currentUser.friends||[]).forEach(other=>{
+    const u = usersCache[other]; if(!u) return;
     html += `<div class="chat-item ${activeChat===other?'active':''}" onclick="openChat('${other}')">
       <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||other)[0].toUpperCase()}</div>
       <div class="chat-meta">
         <div class="chat-name">${escapeHtml(u.nickname||other)} ${u.verified?'<span class="verified">✔</span>':''}</div>
-        <div class="chat-prev">${last?escapeHtml(last.text||'[медиа]'):'Нет сообщений'}</div>
+        <div class="chat-prev">@${other}</div>
       </div>
     </div>`;
   });
   list.innerHTML = html;
 }
-function addFriend(login){
+
+async function addFriend(login){
   if(!currentUser.friends.includes(login)){
     currentUser.friends.push(login);
-    users[currentUser.login] = currentUser;
-    DB.set('users', users);
+    await updateDoc(doc(db,'users',currentUser.login), {friends: currentUser.friends});
     toast('Добавлено в друзья');
   }
   openChat(login);
 }
+
 function openChat(other){
   activeChat = other;
+  if(unsubMessages){ unsubMessages(); unsubMessages = null; }
   renderChatList();
-  const area = document.getElementById('mainArea');
   document.getElementById('topbar').style.display='flex';
 
   let title, sub;
   if(other==='support'){ title = 'Поддержка'; sub = 'Администрация Script|Exsut'; }
   else {
-    const u = users[other];
+    const u = usersCache[other];
     if(!u){ toast('Игрок не найден'); return; }
     title = (u.nickname||other) + (u.verified?' ✔':'');
     sub = '@'+other;
   }
   document.getElementById('topWho').innerHTML = `${escapeHtml(title)} <span style="color:#8a7d80;font-size:12px">${escapeHtml(sub)}</span>`;
 
+  const area = document.getElementById('mainArea');
   area.innerHTML = `
     <div class="messages" id="messages"></div>
     <div class="typing" id="typing"></div>
@@ -336,46 +397,40 @@ function openChat(other){
       <input type="text" id="msgInput" placeholder="Напишите сообщение…" onkeydown="if(event.key==='Enter')sendMsg()">
       <button class="icon-btn" title="Отправить" onclick="sendMsg()">➤</button>
     </div>`;
-  renderMessages(other);
 
-  if(other==='support' && !currentUser.admin){
-    const arr = getMsgs('support');
-    if(arr.length===0){
-      arr.push({text:'Здравствуйте! Опишите ваш вопрос. Заявки на скрипты и лицензии обрабатываются в порядке очереди.', mine:false, time:nowTime()});
-      saveMsgs('support', arr);
-      renderMessages('support');
-    }
-  }
+  const key = other==='support' ? 'support__'+currentUser.login : chatKey(other);
+  const msgsRef = collection(db,'chats',key,'messages');
+  const q = query(msgsRef, orderBy('time'));
+  unsubMessages = onSnapshot(q, snap=>{
+    const box = document.getElementById('messages');
+    if(!box) return;
+    const msgs = [];
+    snap.forEach(d=>msgs.push({id:d.id, ...d.data()}));
+    box.innerHTML = msgs.map(m=>renderMsg(m)).join('');
+    box.scrollTop = box.scrollHeight;
+  });
 }
-function nowTime(){
-  const d = new Date();
-  return d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0');
-}
-function renderMessages(other){
-  const box = document.getElementById('messages');
-  if(!box) return;
-  const msgs = getMsgs(other);
-  box.innerHTML = msgs.map((m,i)=>renderMsg(m,i)).join('');
-  box.scrollTop = box.scrollHeight;
-}
-function renderMsg(m, i){
+
+function renderMsg(m){
   let media = '';
   if(m.type==='image') media = `<img class="att" src="${m.media}" onclick="showImg('${m.media}')">`;
   if(m.type==='audio') media = `<audio controls src="${m.media}"></audio>`;
-  const tools = m.mine ? `<div class="tools">
-      <button onclick="editMsg(${i})">✎</button>
-      <button onclick="delMsg(${i})">🗑</button>
+  const mine = m.from === currentUser.login;
+  const tools = mine ? `<div class="tools">
+      <button onclick="editMsg('${m.id}')">✎</button>
+      <button onclick="delMsg('${m.id}')">🗑</button>
     </div>` : '';
-  return `<div class="msg ${m.mine?'mine':'other'}">
+  return `<div class="msg ${mine?'mine':'other'}">
     ${tools}
     ${media}
     <div>${escapeHtml(m.text||'')}</div>
-    <div class="meta">${m.time||''} ${m.edited?'· изменено':''}</div>
+    <div class="meta">${m.timeStr||''} ${m.edited?'· изменено':''}</div>
   </div>`;
 }
-function sendMsg(){
+
+async function sendMsg(){
   if(activeChat!=='support'){
-    const u = users[activeChat];
+    const u = usersCache[activeChat];
     if(u && !u.canWrite){ toast('Пользователь запретил сообщения'); return; }
   }
   if(!currentUser.canWrite && !currentUser.admin){ toast('Вы запретили себе писать'); return; }
@@ -383,63 +438,65 @@ function sendMsg(){
   const text = inp.value.trim();
   if(!text) return;
 
-  const msgs = getMsgs(activeChat);
-  msgs.push({text, mine:true, time:nowTime()});
-  saveMsgs(activeChat, msgs);
+  const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
+  const msgsRef = collection(db,'chats',key,'messages');
+  await addDoc(msgsRef, {
+    from: currentUser.login, text,
+    time: Date.now(), timeStr: nowTime()
+  });
   inp.value='';
-  renderMessages(activeChat);
-  renderChatList();
 
   if(activeChat==='support' && !currentUser.admin){
-    requestAnimationFrame(()=>{
-      const arr = getMsgs('support');
-      arr.push({text:'Ваша заявка принята в очередь. Ожидайте ответа администратора.', mine:false, time:nowTime()});
-      saveMsgs('support', arr);
-      if(activeChat==='support') renderMessages('support');
+    setTimeout(async ()=>{
+      await addDoc(msgsRef, {
+        from:'support',
+        text:'Ваша заявка принята в очередь. Ожидайте ответа администратора.',
+        time: Date.now(), timeStr: nowTime()
+      });
       notifySound();
-    });
+    }, 800);
   }
 }
-function editMsg(i){
-  const msgs = getMsgs(activeChat);
-  const nw = prompt('Изменить сообщение:', msgs[i].text);
-  if(nw===null) return;
-  msgs[i].text = nw; msgs[i].edited = true;
-  saveMsgs(activeChat, msgs);
-  renderMessages(activeChat);
+
+async function editMsg(msgId){
+  const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
+  const msgsRef = collection(db,'chats',key,'messages');
+  const nw = prompt('Изменить сообщение:');
+  if(!nw) return;
+  await updateDoc(doc(msgsRef,msgId), {text:nw, edited:true});
 }
-function delMsg(i){
-  const msgs = getMsgs(activeChat);
-  msgs.splice(i,1);
-  saveMsgs(activeChat, msgs);
-  renderMessages(activeChat);
-  renderChatList();
+async function delMsg(msgId){
+  const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
+  const msgsRef = collection(db,'chats',key,'messages');
+  await deleteDoc(doc(msgsRef,msgId));
 }
+
 function attachPhoto(){
   const inp = document.createElement('input');
   inp.type='file'; inp.accept='image/*';
   inp.onchange = ()=>{
     const f = inp.files[0]; if(!f) return;
     const r = new FileReader();
-    r.onload = ()=>{
-      const msgs = getMsgs(activeChat);
-      msgs.push({text:'', type:'image', media:r.result, mine:true, time:nowTime()});
-      saveMsgs(activeChat, msgs);
-      renderMessages(activeChat);
-      renderChatList();
+    r.onload = async ()=>{
+      const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
+      await addDoc(collection(db,'chats',key,'messages'), {
+        from: currentUser.login, text:'', type:'image', media:r.result,
+        time: Date.now(), timeStr: nowTime()
+      });
     };
     r.readAsDataURL(f);
   };
   inp.click();
 }
+
 function showImg(src){
   document.getElementById('imgModalSrc').src = src;
   document.getElementById('imgModal').classList.add('active');
 }
 function closeModal(id){ document.getElementById(id).classList.remove('active'); }
 
-/* Голосовые */
-let recorder = null, recChunks = [], recTimer = null;
+/* ГОЛОСОВЫЕ */
+let recorder = null, recChunks = [];
 function toggleVoice(){
   if(recorder && recorder.state==='recording'){ recorder.stop(); return; }
   if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
@@ -449,34 +506,33 @@ function toggleVoice(){
     recorder = new MediaRecorder(stream);
     recChunks = [];
     recorder.ondataavailable = e=>recChunks.push(e.data);
-    recorder.onstop = ()=>{
+    recorder.onstop = async ()=>{
       const blob = new Blob(recChunks, {type:'audio/webm'});
       const r = new FileReader();
-      r.onload = ()=>{
-        const msgs = getMsgs(activeChat);
-        msgs.push({text:'', type:'audio', media:r.result, mine:true, time:nowTime()});
-        saveMsgs(activeChat, msgs);
-        renderMessages(activeChat);
-        renderChatList();
+      r.onload = async ()=>{
+        const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
+        await addDoc(collection(db,'chats',key,'messages'), {
+          from: currentUser.login, text:'', type:'audio', media:r.result,
+          time: Date.now(), timeStr: nowTime()
+        });
       };
       r.readAsDataURL(blob);
       stream.getTracks().forEach(t=>t.stop());
-      document.getElementById('voiceBtn').textContent='🎤';
+      const vb = document.getElementById('voiceBtn');
+      if(vb) vb.textContent='🎤';
     };
     recorder.start();
     document.getElementById('voiceBtn').textContent='⏹';
     toast('Запись… нажмите ещё раз для отправки');
-    recTimer = setTimeout(()=>{ if(recorder.state==='recording') recorder.stop(); }, 30000);
+    setTimeout(()=>{ if(recorder.state==='recording') recorder.stop(); }, 30000);
   }).catch(()=>toast('Нет доступа к микрофону'));
 }
 
-/* ============================================================
-   ЗВОНКИ
-   ============================================================ */
+/* ЗВОНКИ */
 function startCall(type){
   if(activeChat==='support' && !currentUser.admin){ toast('В поддержку звонки недоступны'); return; }
   if(activeChat!=='support'){
-    const u = users[activeChat];
+    const u = usersCache[activeChat];
     if(u && !u.canCall){ toast('Пользователь запретил звонки'); return; }
   }
   if(!currentUser.canCall && !currentUser.admin){ toast('Вы запретили звонки'); return; }
@@ -500,13 +556,11 @@ function toggleMute(){
 }
 function endCall(){
   if(callState.stream) callState.stream.getTracks().forEach(t=>t.stop());
-  callState = {active:false,type:null,stream:null,timer:null};
+  callState = {active:false,type:null,stream:null};
   document.getElementById('callModal').classList.remove('active');
 }
 
-/* ============================================================
-   ПРОФИЛЬ
-   ============================================================ */
+/* ПРОФИЛЬ */
 function renderProfile(){
   const u = currentUser;
   const area = document.getElementById('mainArea');
@@ -554,43 +608,47 @@ function renderProfile(){
   </div>`;
   renderStories();
 }
+
 function uploadAvatar(inp){
   const f = inp.files[0]; if(!f) return;
   const r = new FileReader();
-  r.onload = ()=>{ currentUser.avatar = r.result; users[currentUser.login]=currentUser; DB.set('users',users); renderProfile(); toast('Аватарка обновлена'); };
+  r.onload = async ()=>{
+    currentUser.avatar = r.result;
+    await updateDoc(doc(db,'users',currentUser.login), {avatar:r.result});
+    renderProfile(); toast('Аватарка обновлена');
+  };
   r.readAsDataURL(f);
 }
 function uploadBg(inp){
   const f = inp.files[0]; if(!f) return;
   const r = new FileReader();
-  r.onload = ()=>{ currentUser.bg = r.result; users[currentUser.login]=currentUser; DB.set('users',users); toast('Фон обновлён'); };
+  r.onload = async ()=>{
+    currentUser.bg = r.result;
+    await updateDoc(doc(db,'users',currentUser.login), {bg:r.result});
+    toast('Фон обновлён');
+  };
   r.readAsDataURL(f);
 }
-function removeAvatar(){
+async function removeAvatar(){
   if(!currentUser.avatar) return;
   if(!confirm('Удалить аватарку?')) return;
   currentUser.avatar = '';
-  users[currentUser.login] = currentUser;
-  DB.set('users', users);
-  renderProfile();
-  renderChatList();
-  toast('Аватарка удалена');
+  await updateDoc(doc(db,'users',currentUser.login), {avatar:''});
+  renderProfile(); renderChatList(); toast('Аватарка удалена');
 }
-function removeBg(){
+async function removeBg(){
   if(!currentUser.bg) return;
   if(!confirm('Удалить фон профиля?')) return;
   currentUser.bg = '';
-  users[currentUser.login] = currentUser;
-  DB.set('users', users);
-  renderProfile();
-  toast('Фон удалён');
+  await updateDoc(doc(db,'users',currentUser.login), {bg:''});
+  renderProfile(); toast('Фон удалён');
 }
-function saveProfile(){
+async function saveProfile(){
   const nick = document.getElementById('pNick').value.trim();
+  const bio = document.getElementById('pBio').value;
   if(nick) currentUser.nickname = nick;
-  currentUser.bio = document.getElementById('pBio').value;
-  users[currentUser.login] = currentUser;
-  DB.set('users', users);
+  currentUser.bio = bio;
+  await updateDoc(doc(db,'users',currentUser.login), {nickname:currentUser.nickname, bio});
   toast('Профиль сохранён');
   renderChatList();
 }
@@ -599,7 +657,7 @@ function renderStories(){
   if(!box) return;
   let html = '';
   for(let i=0;i<3;i++){
-    const s = currentUser.stories[i];
+    const s = (currentUser.stories||[])[i];
     html += `<div class="story ${s?'filled':''}" style="position:relative">
       ${s
         ? `<img src="${s}" onclick="showImg('${s}')">
@@ -616,31 +674,27 @@ function addStory(i){
   inp.onchange = ()=>{
     const f = inp.files[0]; if(!f) return;
     const r = new FileReader();
-    r.onload = ()=>{
+    r.onload = async ()=>{
       if(!currentUser.stories) currentUser.stories = [];
       currentUser.stories[i] = r.result;
-      users[currentUser.login]=currentUser;
-      DB.set('users',users);
+      await updateDoc(doc(db,'users',currentUser.login), {stories: currentUser.stories});
       renderStories();
     };
     r.readAsDataURL(f);
   };
   inp.click();
 }
-function removeStory(i){
+async function removeStory(i){
   if(!currentUser.stories || !currentUser.stories[i]) return;
   if(!confirm('Удалить сторис?')) return;
   currentUser.stories[i] = '';
   currentUser.stories = currentUser.stories.filter(Boolean);
-  users[currentUser.login] = currentUser;
-  DB.set('users', users);
+  await updateDoc(doc(db,'users',currentUser.login), {stories: currentUser.stories});
   renderStories();
   toast('Сторис удалён');
 }
 
-/* ============================================================
-   MM2 СКРИПТЫ
-   ============================================================ */
+/* MM2 СКРИПТЫ */
 function renderScripts(){
   const area = document.getElementById('mainArea');
   const canPublish = currentUser.licensed || currentUser.admin;
@@ -670,7 +724,7 @@ function renderScripts(){
 function renderScriptList(){
   const box = document.getElementById('scriptList');
   if(!box) return;
-  const approved = scripts.filter(s=>s.approved);
+  const approved = scriptsCache.filter(s=>s.approved);
   if(!approved.length){ box.innerHTML = `<div style="color:#8a7d80;font-size:13px">Пока нет одобренных скриптов.</div>`; return; }
   box.innerHTML = approved.map(s=>`
     <div class="script-card">
@@ -684,32 +738,40 @@ function renderScriptList(){
         <span>👥 Пользуются: ${s.uses||0}</span>
         <span>Автор: @${escapeHtml(s.author)}</span>
       </div>
-      <button class="btn small" onclick="copyScript(${s.id})">Скопировать</button>
-      <button class="btn small ghost" onclick="useScript(${s.id})">Я использую</button>
-      ${s.author===currentUser.login ? `<button class="btn small ghost" onclick="deleteOwnScript(${s.id})">🗑 Удалить</button>` : ''}
+      <button class="btn small" onclick="copyScript('${s.id}')">Скопировать</button>
+      <button class="btn small ghost" onclick="useScript('${s.id}')">Я использую</button>
+      ${s.author===currentUser.login ? `<button class="btn small ghost" onclick="deleteOwnScript('${s.id}')">🗑 Удалить</button>` : ''}
     </div>
   `).join('');
 }
-function publishScript(){
+async function publishScript(){
   const desc = document.getElementById('scDesc').value.trim();
   const code = document.getElementById('scCode').value.trim();
   const src  = document.getElementById('scSrc').value.trim();
   const ph   = document.getElementById('scPhoto').files[0];
   if(!desc || !code){ toast('Заполните описание и код'); return; }
-  const finish = photo=>{
-    const id = Date.now();
-    scripts.push({id, title: currentUser.nickname||currentUser.login, desc, code, src, photo, author:currentUser.login, approved:false, copies:0, uses:0});
-    DB.set('scripts', scripts);
-    const arr = getMsgs('support');
-    arr.push({text:`Заявка на публикацию скрипта.\nОписание: ${desc}\nКод:\n${code}`, mine:true, time:nowTime()});
-    saveMsgs('support', arr);
-    requestAnimationFrame(()=>{
-      const a2 = getMsgs('support');
-      a2.push({text:'Ваша заявка принята в очередь. Ожидайте одобрения администратора.', mine:false, time:nowTime()});
-      saveMsgs('support', a2);
-      if(activeChat==='support') renderMessages('support');
-      notifySound();
+  const finish = async photo=>{
+    await addDoc(collection(db,'scripts'), {
+      title: currentUser.nickname||currentUser.login,
+      desc, code, src, photo,
+      author: currentUser.login,
+      approved: false, copies:0, uses:0,
+      createdAt: Date.now()
     });
+    const key = 'support__'+currentUser.login;
+    await addDoc(collection(db,'chats',key,'messages'), {
+      from: currentUser.login,
+      text: `Заявка на публикацию скрипта.\nОписание: ${desc}\nКод:\n${code}`,
+      time: Date.now(), timeStr: nowTime()
+    });
+    setTimeout(async ()=>{
+      await addDoc(collection(db,'chats',key,'messages'), {
+        from:'support',
+        text:'Ваша заявка принята в очередь. Ожидайте одобрения администратора.',
+        time: Date.now(), timeStr: nowTime()
+      });
+      notifySound();
+    }, 900);
     openChat('support');
     toast('Заявка отправлена на модерацию');
   };
@@ -719,33 +781,28 @@ function publishScript(){
     r.readAsDataURL(ph);
   } else finish('');
 }
-function copyScript(id){
-  const s = scripts.find(x=>x.id===id); if(!s) return;
-  navigator.clipboard.writeText(s.code).then(()=>{
-    s.copies = (s.copies||0)+1; DB.set('scripts', scripts);
-    renderScriptList();
+async function copyScript(id){
+  const s = scriptsCache.find(x=>x.id===id); if(!s) return;
+  try{
+    await navigator.clipboard.writeText(s.code);
+    await updateDoc(doc(db,'scripts',id), {copies: (s.copies||0)+1});
     toast('Скрипт скопирован');
-  }).catch(()=>toast('Не удалось скопировать'));
+  }catch(e){ toast('Не удалось скопировать'); }
 }
-function useScript(id){
-  const s = scripts.find(x=>x.id===id); if(!s) return;
-  s.uses = (s.uses||0)+1; DB.set('scripts', scripts);
-  renderScriptList();
+async function useScript(id){
+  const s = scriptsCache.find(x=>x.id===id); if(!s) return;
+  await updateDoc(doc(db,'scripts',id), {uses: (s.uses||0)+1});
   toast('Отмечено: вы используете скрипт');
 }
-function deleteOwnScript(id){
-  const s = scripts.find(x=>x.id===id);
+async function deleteOwnScript(id){
+  const s = scriptsCache.find(x=>x.id===id);
   if(!s || s.author!==currentUser.login) return;
   if(!confirm('Удалить ваш скрипт «'+s.title+'»?')) return;
-  scripts = scripts.filter(x=>x.id!==id);
-  DB.set('scripts', scripts);
-  renderScriptList();
+  await deleteDoc(doc(db,'scripts',id));
   toast('Скрипт удалён');
 }
 
-/* ============================================================
-   ЛИЦЕНЗИЯ
-   ============================================================ */
+/* ЛИЦЕНЗИЯ */
 function renderLicense(){
   const area = document.getElementById('mainArea');
   area.innerHTML = `<div class="panel">
@@ -793,18 +850,19 @@ function submitTx(){
   if(!num){ toast('Введите номер транзакции'); return; }
   if(!ph){ toast('Прикрепите фото перевода'); return; }
   const r = new FileReader();
-  r.onload = ()=>{
-    txs.push({id:Date.now(), login:currentUser.login, amount:LICENSE_PRICE, txNumber:num, photo:r.result, status:'pending', time:Date.now()});
-    DB.set('txs', txs);
+  r.onload = async ()=>{
+    await addDoc(collection(db,'txs'), {
+      login: currentUser.login, amount: LICENSE_PRICE,
+      txNumber: num, photo: r.result,
+      status:'pending', time: Date.now()
+    });
     document.getElementById('txStatus').innerHTML = `<div style="color:#e8c65a;font-size:13px">Обновляем данные, ждём ответа администратора о одобрении лицензии…</div>`;
     toast('Транзакция отправлена');
   };
   r.readAsDataURL(ph);
 }
 
-/* ============================================================
-   НАСТРОЙКИ
-   ============================================================ */
+/* НАСТРОЙКИ */
 function renderSettings(){
   const u = currentUser;
   const area = document.getElementById('mainArea');
@@ -825,40 +883,29 @@ function renderSettings(){
     </div>
   </div>`;
 }
-function saveSettings(){
+async function saveSettings(){
   currentUser.canCall = document.getElementById('setCall').checked;
   currentUser.canWrite = document.getElementById('setWrite').checked;
-  users[currentUser.login] = currentUser;
-  DB.set('users', users);
+  await updateDoc(doc(db,'users',currentUser.login), {canCall:currentUser.canCall, canWrite:currentUser.canWrite});
   toast('Настройки сохранены');
 }
-function logout(){
-  session = null; DB.set('session', null);
-  currentUser = null;
-  document.getElementById('app').classList.remove('active');
-  document.getElementById('auth').classList.add('active');
-  toggleAuth('login');
-}
 
-/* ============================================================
-   АДМИН-ПАНЕЛЬ
-   ============================================================ */
+/* АДМИН */
 function renderAdmin(){
   if(!currentUser.admin){ toast('Доступ только для администратора'); return; }
   const area = document.getElementById('mainArea');
-  const pendingScripts = scripts.filter(s=>!s.approved);
-  const approvedScripts = scripts.filter(s=>s.approved);
-  const pendingTx = txs.filter(t=>t.status==='pending');
-  const allUsers = Object.values(users);
+  const pendingScripts = scriptsCache.filter(s=>!s.approved);
+  const approvedScripts = scriptsCache.filter(s=>s.approved);
+  const pendingTx = txsCache.filter(t=>t.status==='pending');
+  const allUsers = Object.values(usersCache);
 
   area.innerHTML = `<div class="panel">
     <div class="card">
       <h3>🛡 История игроков</h3>
       <table>
-        <tr><th>Логин</th><th>Пароль</th><th>Никнейм</th><th>Телефон</th><th>Статус</th><th>Действия</th></tr>
+        <tr><th>Логин</th><th>Никнейм</th><th>Телефон</th><th>Статус</th><th>Действия</th></tr>
         ${allUsers.map(u=>`<tr>
           <td>@${escapeHtml(u.login)}</td>
-          <td style="color:#ff8a8a">${escapeHtml(u.password)}</td>
           <td>${escapeHtml(u.nickname||'')}</td>
           <td>${escapeHtml(u.phone||'')}</td>
           <td>
@@ -872,7 +919,6 @@ function renderAdmin(){
             <button class="btn small ghost" onclick="adminUnlicense('${u.login}')">Снять лицензию</button>
             <button class="btn small ghost" onclick="adminVerify('${u.login}')">Верифицировать</button>
             <button class="btn small ghost" onclick="adminBlock('${u.login}')">${u.blocked?'Разблокировать':'Заблокировать'}</button>
-            <button class="btn small ghost" onclick="adminResetPass('${u.login}')">Сбросить пароль</button>
             <button class="btn small ghost" onclick="adminDelete('${u.login}')">Удалить</button>
           </td>
         </tr>`).join('')}
@@ -887,8 +933,8 @@ function renderAdmin(){
           <div class="desc">${escapeHtml(s.desc)}</div>
           <div class="code">${escapeHtml(s.code)}</div>
           ${s.photo?`<img src="${s.photo}" style="max-width:160px;border-radius:8px;margin-bottom:8px">`:''}
-          <button class="btn small gold" onclick="approveScript(${s.id})">Одобрить</button>
-          <button class="btn small ghost" onclick="rejectScript(${s.id})">Отклонить</button>
+          <button class="btn small gold" onclick="approveScript('${s.id}')">Одобрить</button>
+          <button class="btn small ghost" onclick="rejectScript('${s.id}')">Отклонить</button>
         </div>
       `).join('') : '<div style="color:#8a7d80;font-size:13px">Нет заявок</div>'}
     </div>
@@ -900,8 +946,8 @@ function renderAdmin(){
           <h4>@${escapeHtml(t.login)} — ${t.amount} ₽</h4>
           <div class="desc">Транзакция №${escapeHtml(t.txNumber)}</div>
           <img src="${t.photo}" style="max-width:200px;border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="showImg('${t.photo}')">
-          <button class="btn small gold" onclick="approveTx(${t.id})">Подтвердить (деньги пришли)</button>
-          <button class="btn small ghost" onclick="rejectTx(${t.id})">Перевод не пришёл</button>
+          <button class="btn small gold" onclick="approveTx('${t.id}')">Подтвердить (деньги пришли)</button>
+          <button class="btn small ghost" onclick="rejectTx('${t.id}')">Перевод не пришёл</button>
         </div>
       `).join('') : '<div style="color:#8a7d80;font-size:13px">Нет транзакций</div>'}
     </div>
@@ -918,7 +964,7 @@ function renderAdmin(){
             <span>📋 Скопировали: ${s.copies||0}</span>
             <span>👥 Пользуются: ${s.uses||0}</span>
           </div>
-          <button class="btn small ghost" onclick="adminDeleteScript(${s.id})">🗑 Удалить скрипт</button>
+          <button class="btn small ghost" onclick="adminDeleteScript('${s.id}')">🗑 Удалить скрипт</button>
         </div>
       `).join('') : '<div style="color:#8a7d80;font-size:13px">Нет опубликованных скриптов</div>'}
     </div>
@@ -929,9 +975,9 @@ function renderAdmin(){
         <div>👥 Игроков: <b>${allUsers.length}</b></div>
         <div>🚫 Заблокировано: <b>${allUsers.filter(u=>u.blocked).length}</b></div>
         <div>💳 С лицензией: <b>${allUsers.filter(u=>u.licensed).length}</b></div>
-        <div>📜 Скриптов: <b>${scripts.length}</b></div>
+        <div>📜 Скриптов: <b>${scriptsCache.length}</b></div>
         <div>⏳ Заявок: <b>${pendingScripts.length}</b></div>
-        <div>🧾 Транзакций: <b>${txs.length}</b></div>
+        <div>🧾 Транзакций: <b>${txsCache.length}</b></div>
       </div>
     </div>
 
@@ -955,113 +1001,83 @@ function renderAdmin(){
   </div>`;
 }
 
-function adminLicense(login){
-  if(!users[login]) return;
-  users[login].licensed = true;
-  DB.set('users', users);
-  toast('Лицензия выдана @'+login);
+async function adminLicense(login){
+  if(!usersCache[login]) return;
+  await updateDoc(doc(db,'users',login), {licensed:true});
+  toast('Лицензия выдана @'+login); renderAdmin();
+}
+async function adminUnlicense(login){
+  if(!usersCache[login]) return;
+  await updateDoc(doc(db,'users',login), {licensed:false});
+  toast('Лицензия снята с @'+login); renderAdmin();
+}
+async function adminVerify(login){
+  if(!usersCache[login]) return;
+  await updateDoc(doc(db,'users',login), {verified: !usersCache[login].verified});
   renderAdmin();
 }
-function adminUnlicense(login){
-  if(!users[login]) return;
-  users[login].licensed = false;
-  DB.set('users', users);
-  toast('Лицензия снята с @'+login);
+async function adminBlock(login){
+  if(!usersCache[login] || usersCache[login].admin) return;
+  await updateDoc(doc(db,'users',login), {blocked: !usersCache[login].blocked});
   renderAdmin();
 }
-function adminVerify(login){
-  if(!users[login]) return;
-  users[login].verified = !users[login].verified;
-  DB.set('users', users);
+async function adminDelete(login){
+  if(!usersCache[login] || usersCache[login].admin) return;
+  if(!confirm('Удалить профиль @'+login+'?')) return;
+  await deleteDoc(doc(db,'users',login));
+  toast('Профиль удалён'); renderAdmin();
+}
+async function approveScript(id){
+  await updateDoc(doc(db,'scripts',id), {approved:true});
+  toast('Скрипт одобрен'); renderAdmin();
+}
+async function rejectScript(id){
+  await deleteDoc(doc(db,'scripts',id));
   renderAdmin();
 }
-function adminBlock(login){
-  if(!users[login] || users[login].admin) return;
-  users[login].blocked = !users[login].blocked;
-  DB.set('users', users);
-  renderAdmin();
-}
-function adminResetPass(login){
-  if(!users[login]) return;
-  const nw = prompt('Новый пароль для @'+login+':');
-  if(!nw) return;
-  users[login].password = nw;
-  DB.set('users', users);
-  toast('Пароль изменён');
-  renderAdmin();
-}
-function adminDelete(login){
-  if(!users[login] || users[login].admin) return;
-  if(!confirm('Удалить аккаунт @'+login+'?')) return;
-  delete users[login];
-  DB.set('users', users);
-  renderAdmin();
-}
-function approveScript(id){
-  const s = scripts.find(x=>x.id===id); if(!s) return;
-  s.approved = true; DB.set('scripts', scripts);
-  toast('Скрипт одобрен');
-  renderAdmin();
-}
-function rejectScript(id){
-  scripts = scripts.filter(x=>x.id!==id);
-  DB.set('scripts', scripts);
-  renderAdmin();
-}
-function adminDeleteScript(id){
-  const s = scripts.find(x=>x.id===id);
+async function adminDeleteScript(id){
+  const s = scriptsCache.find(x=>x.id===id);
   if(!s) return;
-  if(!confirm('Удалить скрипт «' + (s.title||s.author) + '»? Это действие нельзя отменить.')) return;
-  scripts = scripts.filter(x=>x.id!==id);
-  DB.set('scripts', scripts);
-  toast('Скрипт удалён');
-  renderAdmin();
+  if(!confirm('Удалить скрипт «' + (s.title||s.author) + '»?')) return;
+  await deleteDoc(doc(db,'scripts',id));
+  toast('Скрипт удалён'); renderAdmin();
 }
-function approveTx(id){
-  const t = txs.find(x=>x.id===id); if(!t) return;
-  t.status = 'approved';
-  if(users[t.login]) users[t.login].licensed = true;
-  DB.set('txs', txs); DB.set('users', users);
-  toast('Лицензия выдана @'+t.login);
-  renderAdmin();
+async function approveTx(id){
+  const t = txsCache.find(x=>x.id===id); if(!t) return;
+  await updateDoc(doc(db,'txs',id), {status:'approved'});
+  if(usersCache[t.login]) await updateDoc(doc(db,'users',t.login), {licensed:true});
+  toast('Лицензия выдана @'+t.login); renderAdmin();
 }
-function rejectTx(id){
-  const t = txs.find(x=>x.id===id); if(!t) return;
-  t.status = 'rejected';
-  DB.set('txs', txs);
-  if(activeChat==='support') renderMessages('support');
-  toast('Транзакция отклонена');
-  renderAdmin();
+async function rejectTx(id){
+  const t = txsCache.find(x=>x.id===id); if(!t) return;
+  await updateDoc(doc(db,'txs',id), {status:'rejected'});
+  toast('Транзакция отклонена'); renderAdmin();
 }
-function adminBroadcast(){
+async function adminBroadcast(){
   const text = document.getElementById('broadcastText').value.trim();
   if(!text) return;
-  Object.values(users).forEach(u=>{
-    u.inbox = u.inbox || [];
-    u.inbox.push({text, time:Date.now(), read:false});
+  const promises = Object.keys(usersCache).map(login=>{
+    const inbox = (usersCache[login].inbox||[]);
+    inbox.push({text, time:Date.now(), read:false});
+    return updateDoc(doc(db,'users',login), {inbox});
   });
-  DB.set('users', users);
+  await Promise.all(promises);
   toast('Уведомление отправлено всем');
 }
 function adminFind(){
   const q = document.getElementById('adminFindLogin').value.trim().toLowerCase();
-  const u = users[q];
+  const u = usersCache[q];
   const box = document.getElementById('adminFindResult');
   if(!u){ box.innerHTML = '<div style="color:#ff8a8a">Игрок не найден</div>'; return; }
   box.innerHTML = `<div style="font-size:13px;line-height:1.6">
     <div>Логин: <b>@${escapeHtml(u.login)}</b></div>
-    <div>Пароль: <b style="color:#ff8a8a">${escapeHtml(u.password)}</b></div>
     <div>Никнейм: ${escapeHtml(u.nickname||'')}</div>
     <div>Телефон: ${escapeHtml(u.phone||'')}</div>
     <div>Статус: ${u.blocked?'ЗАБЛОКИРОВАН':'АКТИВЕН'} · ${u.licensed?'ЛИЦЕНЗИЯ ЕСТЬ':'БЕЗ ЛИЦЕНЗИИ'}</div>
-    <div style="margin-top:8px">
-      <button class="btn small" onclick="adminLicense('${u.login}')">Выдать лицензию</button>
-      <button class="btn small ghost" onclick="adminBlock('${u.login}')">${u.blocked?'Разблокировать':'Заблокировать'}</button>
-    </div>
   </div>`;
 }
 function adminExport(){
-  const data = { users, chats, scripts, txs, exportedAt: Date.now() };
+  const data = { users: usersCache, scripts: scriptsCache, txs: txsCache, exportedAt: Date.now() };
   const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1070,25 +1086,7 @@ function adminExport(){
   toast('Экспорт готов');
 }
 
-/* ============================================================
-   АДМИН ПО УМОЛЧАНИЮ
-   ============================================================ */
-(function ensureAdmin(){
-  if(!users[ADMIN_LOGIN]){
-    users[ADMIN_LOGIN] = {
-      login: ADMIN_LOGIN, password: ADMIN_PASS, nickname: 'miki',
-      phone: '+1 000 111', numbers: ['+1 000 111', '+888 0800 1488'],
-      avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
-      verified:true, licensed:true, blocked:false,
-      canCall:true, canWrite:true, admin:true,
-      inbox:[],
-      createdAt: Date.now()
-    };
-    DB.set('users', users);
-  }
-})();
-
-/* Закрытие модалок по фону */
+/* Закрытие модалок */
 document.querySelectorAll('.modal').forEach(m=>{
   m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('active'); });
 });
