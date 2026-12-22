@@ -91,9 +91,12 @@ function fmtDate(ts){
 /* ============================================================
    ЗАГРУЗКА + СНЕГОПАД
    ============================================================ */
-document.getElementById('loaderBg').style.setProperty('--bgimg', BACKGROUND_IMAGE);
+const loaderBg = document.getElementById('loaderBg');
+if(loaderBg) loaderBg.style.setProperty('--bgimg', BACKGROUND_IMAGE);
+
 (function createSnow(){
   const layer = document.getElementById('snowLayer');
+  if(!layer) return;
   for(let i=0;i<60;i++){
     const el = document.createElement('div');
     el.className = 'snowflake';
@@ -112,10 +115,15 @@ const loadTimer = setInterval(()=>{
   if(loadProgress >= 100){
     loadProgress = 100;
     clearInterval(loadTimer);
-    setTimeout(()=>{ document.getElementById('loader').style.display='none'; }, 400);
+    setTimeout(()=>{
+      const l = document.getElementById('loader');
+      if(l) l.style.display='none';
+    }, 400);
   }
-  document.getElementById('loadBar').style.width = loadProgress+'%';
-  document.getElementById('loadPct').textContent = Math.floor(loadProgress)+'%';
+  const bar = document.getElementById('loadBar');
+  if(bar) bar.style.width = loadProgress+'%';
+  const pct = document.getElementById('loadPct');
+  if(pct) pct.textContent = Math.floor(loadProgress)+'%';
 }, 100);
 
 /* ============================================================
@@ -157,40 +165,45 @@ const COUNTRIES = [
   {flag:'🇲🇽', code:'+52', name:'Мексика'}
 ];
 const countrySel = document.getElementById('regCountry');
-COUNTRIES.forEach((c,i)=>{
-  const o = document.createElement('option');
-  o.value = i; o.textContent = `${c.flag} ${c.name} (${c.code})`;
-  countrySel.appendChild(o);
-});
+if(countrySel){
+  COUNTRIES.forEach((c,i)=>{
+    const o = document.createElement('option');
+    o.value = i; o.textContent = `${c.flag} ${c.name} (${c.code})`;
+    countrySel.appendChild(o);
+  });
+}
 function genPhone(){
+  if(!countrySel) return;
   const i = +countrySel.value;
   const c = COUNTRIES[i];
   let num = '';
   const len = c.code === '+7' ? 10 : 9;
   for(let k=0;k<len;k++) num += Math.floor(Math.random()*10);
-  document.getElementById('regPhone').value = `${c.flag} ${c.code} ${num.replace(/(\d{3})(\d{3})(\d{2})(\d{2})/,'$1 $2-$3-$4')}`;
+  const rp = document.getElementById('regPhone');
+  if(rp) rp.value = `${c.flag} ${c.code} ${num.replace(/(\d{3})(\d{3})(\d{2})(\d{2})/,'$1 $2-$3-$4')}`;
 }
-countrySel.addEventListener('change', genPhone);
-genPhone();
+if(countrySel){ countrySel.addEventListener('change', genPhone); genPhone(); }
 
 /* ============================================================
    АВТОРИЗАЦИЯ
    ============================================================ */
 function toggleAuth(mode){
-  document.getElementById('loginForm').classList.toggle('hidden', mode!=='login');
-  document.getElementById('regForm').classList.toggle('hidden', mode!=='reg');
-  document.getElementById('authTitle').textContent = mode==='login' ? 'Вход' : 'Регистрация';
+  const lf = document.getElementById('loginForm'), rf = document.getElementById('regForm'), at = document.getElementById('authTitle');
+  if(lf) lf.classList.toggle('hidden', mode!=='login');
+  if(rf) rf.classList.toggle('hidden', mode!=='reg');
+  if(at) at.textContent = mode==='login' ? 'Вход' : 'Регистрация';
 }
 function unlockAnon(){
-  const p = document.getElementById('anonPass').value;
+  const p = document.getElementById('anonPass')?.value;
   if(p === ANON_PASS){
-    document.getElementById('anonPanel').classList.remove('hidden');
+    document.getElementById('anonPanel')?.classList.remove('hidden');
     toast('Доступ к анонимному номеру открыт');
   } else toast('Неверный пароль');
 }
 function applyAnon(){
-  const val = document.getElementById('anonStyle').value;
-  document.getElementById('regPhone').value = '🕶️ ' + val;
+  const val = document.getElementById('anonStyle')?.value || '';
+  const rp = document.getElementById('regPhone');
+  if(rp) rp.value = '🕶️ ' + val;
   toast('Анонимный номер выбран');
 }
 
@@ -226,17 +239,17 @@ async function adminDirectLogin(){
     };
   }
   currentUser = {login: ADMIN_LOGIN, ...data};
-  document.getElementById('auth').classList.remove('active');
+  document.getElementById('auth')?.classList.remove('active');
   enterApp();
   subscribeAll();
   toast('Вход выполнен как администратор');
 }
 
 async function doRegister(){
-  const login = document.getElementById('regLogin').value.trim().toLowerCase();
-  const p1 = document.getElementById('regPass').value;
-  const p2 = document.getElementById('regPass2').value;
-  const phone = document.getElementById('regPhone').value;
+  const login = (document.getElementById('regLogin')?.value || '').trim().toLowerCase();
+  const p1 = document.getElementById('regPass')?.value || '';
+  const p2 = document.getElementById('regPass2')?.value || '';
+  const phone = document.getElementById('regPhone')?.value || '';
   if(!login || !p1){ toast('Заполните логин и пароль'); return; }
   if(p1 !== p2){ toast('Пароли не совпадают'); return; }
   if(p1.length < 6){ toast('Пароль минимум 6 символов'); return; }
@@ -258,7 +271,8 @@ async function doRegister(){
     await signOut(auth);
     toast('Аккаунт создан! Войдите.');
     toggleAuth('login');
-    document.getElementById('loginLogin').value = login;
+    const ll = document.getElementById('loginLogin');
+    if(ll) ll.value = login;
   }catch(e){
     try{
       const exists = await getDoc(doc(db,'users',login));
@@ -274,7 +288,8 @@ async function doRegister(){
       });
       toast('Аккаунт создан! Войдите.');
       toggleAuth('login');
-      document.getElementById('loginLogin').value = login;
+      const ll = document.getElementById('loginLogin');
+      if(ll) ll.value = login;
     }catch(err){
       toast('Ошибка: ' + (e.code === 'auth/email-already-in-use' ? 'логин занят' : err.message));
     }
@@ -282,8 +297,8 @@ async function doRegister(){
 }
 
 async function doLogin(){
-  const login = document.getElementById('loginLogin').value.trim().toLowerCase();
-  const pass = document.getElementById('loginPass').value;
+  const login = (document.getElementById('loginLogin')?.value || '').trim().toLowerCase();
+  const pass = document.getElementById('loginPass')?.value || '';
   if(!login || !pass){ toast('Введите логин и пароль'); return; }
 
   if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
@@ -307,7 +322,7 @@ async function doLogin(){
       return;
     }
     currentUser = {login, ...data};
-    document.getElementById('auth').classList.remove('active');
+    document.getElementById('auth')?.classList.remove('active');
     enterApp();
     subscribeAll();
     toast('Вход выполнен');
@@ -321,8 +336,8 @@ function logout(){
   [unsubUsers,unsubScripts,unsubTxs,unsubReports,unsubAccountReports,unsubModLogs,unsubCalls,unsubProducts,unsubPurchases,unsubReviews,unsubOrders,unsubDealReports].forEach(f=>{ try{ f && f(); }catch(e){} });
   if(unsubMessages){ unsubMessages(); unsubMessages = null; }
   if(payTimer){ clearInterval(payTimer); payTimer = null; }
-  document.getElementById('app').classList.remove('active');
-  document.getElementById('auth').classList.add('active');
+  document.getElementById('app')?.classList.remove('active');
+  document.getElementById('auth')?.classList.add('active');
   toggleAuth('login');
 }
 
@@ -342,15 +357,15 @@ onAuthStateChanged(auth, async (fbUser)=>{
         return;
       }
       currentUser = {login, ...data};
-      document.getElementById('auth').classList.remove('active');
+      document.getElementById('auth')?.classList.remove('active');
       enterApp();
       subscribeAll();
     }catch(err){
       toast('Ошибка доступа: ' + err.message);
     }
   } else if(!currentUser){
-    document.getElementById('app').classList.remove('active');
-    document.getElementById('auth').classList.add('active');
+    document.getElementById('app')?.classList.remove('active');
+    document.getElementById('auth')?.classList.add('active');
   }
 });
 
@@ -464,7 +479,7 @@ function subscribeDealReports(){
    НАВИГАЦИЯ
    ============================================================ */
 function enterApp(){
-  document.getElementById('app').classList.add('active');
+  document.getElementById('app')?.classList.add('active');
   renderNav();
   renderSideUser();
   switchView('market');
@@ -472,6 +487,7 @@ function enterApp(){
 }
 function renderNav(){
   const nav = document.getElementById('nav');
+  if(!nav) return;
   const items = [
     ['chats','💬 Чаты'],
     ['market','🛒 Каталог'],
@@ -481,7 +497,7 @@ function renderNav(){
     ['profile','👤 Профиль'],
     ['settings','⚙️ Настройки']
   ];
-  if(currentUser.admin) items.push(['admin','🛡 Админ-панель']);
+  if(currentUser && currentUser.admin) items.push(['admin','🛡 Админ-панель']);
   nav.innerHTML = items.map(([id,label])=>
     `<button data-view="${id}" onclick="switchView('${id}')">${label}</button>`
   ).join('');
@@ -489,7 +505,7 @@ function renderNav(){
 function renderSideUser(){
   const u = currentUser;
   const el = document.getElementById('sideUser');
-  if(!el) return;
+  if(!el || !u) return;
   el.innerHTML = `
     <div class="su-avatar" style="background-image:${SHOP_AVATAR}"></div>
     <div>
@@ -523,6 +539,7 @@ const MARKET_CATS = [
 
 function renderMarket(){
   const area = document.getElementById('mainArea');
+  if(!area) return;
   area.innerHTML = `<div class="panel">
     <div class="page-head"><h1>Каталог</h1><p>Ресурсы для Roblox Studio</p></div>
     <div class="market-top">
@@ -542,7 +559,8 @@ function renderMarket(){
     <div class="market-grid" id="marketGrid"></div>
     <div class="card" style="margin-top:18px"><h3>🛡 Проверенные продавцы</h3><p style="font-size:13px;color:#aab3c7">Все товары проходят модерацию и проверку на соответствие правилам.</p></div>
   </div>`;
-  document.getElementById('marketCats').innerHTML = MARKET_CATS.map(([id,label])=>
+  const cats = document.getElementById('marketCats');
+  if(cats) cats.innerHTML = MARKET_CATS.map(([id,label])=>
     `<button class="chip ${marketFilter===id?'active':''}" onclick="marketFilter='${id}';renderMarket()">${label}</button>`
   ).join('');
   renderMarketGrid();
@@ -552,7 +570,7 @@ function renderMarketGrid(){
   const grid = document.getElementById('marketGrid'); if(!grid) return;
   const q = marketQuery.trim().toLowerCase();
   const list = productsCache.filter(p=>{
-    if(p.status !== 'approved') return false; // sold/rejected/pending скрыты
+    if(p.status !== 'approved') return false;
     if(marketFilter !== 'all' && p.category !== marketFilter) return false;
     if(q && !((p.title||'').toLowerCase().includes(q) || (p.author||'').toLowerCase().includes(q))) return false;
     return true;
@@ -575,6 +593,7 @@ function renderMarketGrid(){
 function openProduct(id){
   const p = productsCache.find(x=>x.id===id); if(!p) return;
   const box = document.getElementById('profileCardBox');
+  if(!box) return;
   const revs = reviewsCache.filter(r=>r.productId===id);
   const bought = purchasesCache.some(x=>x.productId===id && x.buyer===currentUser.login);
   box.innerHTML = `<h3>${escapeHtml(p.title)}</h3>
@@ -595,7 +614,7 @@ function openProduct(id){
       ? revs.map(r=>`<div class="card" style="padding:12px"><h4 style="margin-bottom:4px">@${escapeHtml(r.author)} — ${'★'.repeat(r.rating||0)}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${escapeHtml(r.text||'')}</div></div>`).join('')
       : '<div style="color:#8b95aa;font-size:12px">Отзывов пока нет</div>'}
     <div style="margin-top:12px"><button class="btn ghost small" onclick="closeModal('profileModal')">Закрыть</button></div>`;
-  document.getElementById('profileModal').classList.add('active');
+  document.getElementById('profileModal')?.classList.add('active');
 }
 
 /* ============================================================
@@ -603,6 +622,7 @@ function openProduct(id){
    ============================================================ */
 function openReviewForm(id){
   const box = document.getElementById('profileCardBox');
+  if(!box) return;
   box.innerHTML = `<h3>Оставить отзыв</h3>
     <div class="field"><label>Оценка</label>
       <div class="stars" id="stars" role="radiogroup" aria-label="Оценка">
@@ -625,10 +645,11 @@ function openReviewForm(id){
       if(e.key === 'ArrowLeft'){ const prev = Math.max(1, +s.dataset.i - 1); stars[prev-1].focus(); }
     });
   });
+  document.getElementById('profileModal')?.classList.add('active');
 }
 async function submitReview(productId){
   const rating = window._rvRating || 0;
-  const text = document.getElementById('rvText').value.trim();
+  const text = document.getElementById('rvText')?.value.trim() || '';
   if(!rating){ toast('Выберите оценку'); return; }
   if(!text){ toast('Напишите текст отзыва'); return; }
   const order = ordersCache.find(o => o.buyer === currentUser.login && o.productId === productId && o.status === 'completed');
@@ -646,7 +667,7 @@ async function submitReview(productId){
    ПУБЛИКАЦИЯ
    ============================================================ */
 function renderPublish(){
-  const area = document.getElementById('mainArea');
+  const area = document.getElementById('mainArea'); if(!area) return;
   area.innerHTML = `<div class="panel">
     <div class="page-head"><h1>Опубликовать товар</h1><p>Только материалы, которые вы вправе распространять</p></div>
     <div class="card" style="max-width:640px">
@@ -666,13 +687,13 @@ function renderPublish(){
   addSnowCaps();
 }
 async function submitProduct(){
-  const title = document.getElementById('prTitle').value.trim();
-  const category = document.getElementById('prCat').value;
-  const desc = document.getElementById('prDesc').value.trim();
-  const version = document.getElementById('prVer').value.trim();
-  const price = +document.getElementById('prPrice').value;
-  const rights = document.getElementById('prRights').checked;
-  const ph = document.getElementById('prImg').files[0];
+  const title = document.getElementById('prTitle')?.value.trim() || '';
+  const category = document.getElementById('prCat')?.value || '';
+  const desc = document.getElementById('prDesc')?.value.trim() || '';
+  const version = document.getElementById('prVer')?.value.trim() || '1.0';
+  const price = +(document.getElementById('prPrice')?.value || 0);
+  const rights = document.getElementById('prRights')?.checked || false;
+  const ph = document.getElementById('prImg')?.files?.[0];
   if(!title || !desc){ toast('Заполните название и описание'); return; }
   if(!rights){ toast('Подтвердите права на материал'); return; }
   const finish = async image=>{
@@ -703,7 +724,7 @@ function renderPayPage(){
   drawPayPage(currentTx);
 }
 function drawPayPage(tx){
-  const area = document.getElementById('mainArea');
+  const area = document.getElementById('mainArea'); if(!area) return;
   const left = Math.max(0, tx.expiresAt - Date.now());
   const m = Math.floor(left/60000), s = Math.floor((left%60000)/1000);
   const statusMap = {pending:'Ожидает оплаты', checking:'Проверяется', done:'Завершено', expired:'Истекло'};
@@ -756,7 +777,6 @@ function drawPayPage(tx){
         clearInterval(payTimer); payTimer = null;
         tx.status='expired'; drawPayPage(tx);
         if(tx.id) updateDoc(doc(db,'txs',tx.id),{status:'expired'}).catch(()=>{});
-        // вернуть лот в каталог, если он был помечен sold
         if(tx.productId){
           const prod = productsCache.find(x=>x.id===tx.productId);
           if(prod && prod.status === 'sold'){
@@ -818,7 +838,7 @@ async function confirmPay(){
    МОИ ПОКУПКИ
    ============================================================ */
 function renderPurchases(){
-  const area = document.getElementById('mainArea');
+  const area = document.getElementById('mainArea'); if(!area) return;
   const my = purchasesCache.filter(p=>p.buyer===currentUser.login);
   area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои покупки</h1></div><div class="card">
     ${my.length ? my.map(p=>{
@@ -834,7 +854,7 @@ function renderPurchases(){
    ============================================================ */
 let chatSearch = '';
 function renderChats(){
-  const area = document.getElementById('mainArea');
+  const area = document.getElementById('mainArea'); if(!area) return;
   area.innerHTML = `<div class="chat-layout">
     <div class="chat-side">
       <div class="chat-side-head"><h3>Сообщения</h3><input id="chatSearch" placeholder="Поиск по чатам…" value="${escapeHtml(chatSearch)}" oninput="chatSearch=this.value;renderChatsList()"></div>
@@ -844,11 +864,14 @@ function renderChats(){
   </div>`;
   renderChatsList();
   if(activeChat) openChat(activeChat);
-  else document.getElementById('chatMain').innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#8b95aa">Выберите чат слева</div>`;
+  else {
+    const cm = document.getElementById('chatMain');
+    if(cm) cm.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#8b95aa">Выберите чат слева</div>`;
+  }
   addSnowCaps();
 }
 function renderChatsList(){
-  const list = document.getElementById('chatList'); if(!list) return;
+  const list = document.getElementById('chatList'); if(!list || !currentUser) return;
   let html = '';
   html += `<div class="chat-item ${activeChat==='support'?'active':''}" onclick="openChat('support')"><div class="avatar">🛡</div><div class="chat-meta"><div class="chat-name">Поддержка <span class="verified">✔</span></div><div class="chat-prev">Официальный чат</div></div></div>`;
   const q = chatSearch.trim().toLowerCase();
@@ -861,9 +884,10 @@ function renderChatsList(){
 }
 function chatKey(a,b){ return [a,b].sort().join('__'); }
 function openChat(other){
+  if(!currentUser) return;
   activeChat = other;
   renderChatsList();
-  const main = document.getElementById('chatMain');
+  const main = document.getElementById('chatMain'); if(!main) return;
   let title = other==='support' ? 'Поддержка' : '@'+other;
   const u = usersCache[other];
   if(u) title = (u.nickname||other);
@@ -914,8 +938,9 @@ function renderMsg(m){
   return `<div class="msg ${mine?'mine':'other'}">${tools}${media}<div>${escapeHtml(m.text||'')}</div><div class="meta">${m.timeStr||''} ${m.edited?'· изменено':''}</div></div>`;
 }
 async function sendMsg(){
-  if(!activeChat) return;
-  const inp = document.getElementById('msgInput'); const text = inp.value.trim(); if(!text) return;
+  if(!activeChat || !currentUser) return;
+  const inp = document.getElementById('msgInput'); if(!inp) return;
+  const text = inp.value.trim(); if(!text) return;
   const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(currentUser.login, activeChat);
   try{
     await addDoc(collection(db,'chats',key,'messages'), { from: currentUser.login, text, time: Date.now(), timeStr: nowTime() });
@@ -959,8 +984,13 @@ function attachPhoto(){
   };
   i.click();
 }
-function showImg(src){ document.getElementById('imgModalSrc').src = src; document.getElementById('imgModal').classList.add('active'); }
-function closeModal(id){ document.getElementById(id).classList.remove('active'); }
+function showImg(src){
+  const el = document.getElementById('imgModalSrc'); if(el) el.src = src;
+  document.getElementById('imgModal')?.classList.add('active');
+}
+function closeModal(id){
+  document.getElementById(id)?.classList.remove('active');
+}
 
 /* ГОЛОСОВЫЕ */
 let recorder = null, recChunks = [];
@@ -987,6 +1017,24 @@ function toggleVoice(){
     setTimeout(()=>{ if(recorder.state==='recording') recorder.stop(); }, 30000);
   }).catch(()=>toast('Нет доступа к микрофону'));
 }
+
+/* ЗАГЛУШКИ ЗВОНКОВ (чтобы не было ReferenceError) */
+function startCall(type){
+  toast('Звонки скоро появятся');
+  const callModal = document.getElementById('callModal');
+  if(callModal){
+    const t = document.getElementById('callTitle');
+    if(t) t.textContent = (type==='video'?'Видеозвонок':'Звонок') + ' → ' + (activeChat==='support'?'Поддержка':activeChat||'');
+    callModal.classList.add('active');
+  }
+}
+function toggleMute(){ toast('Микрофон переключён'); }
+function endCall(){
+  if(callState.stream) callState.stream.getTracks().forEach(t=>t.stop());
+  callState = {active:false,type:null,stream:null,recorder:null,chunks:[]};
+  document.getElementById('callModal')?.classList.remove('active');
+}
+function downloadRecording(){ toast('Запись скачивается'); }
 
 /* ============================================================
    СДЕЛКА: ПРОДАВЕЦ / ПОКУПАТЕЛЬ / ЖАЛОБА / АДМИН
@@ -1100,7 +1148,8 @@ async function adminCancelDeal(reportId){
    ПРОФИЛЬ / НАСТРОЙКИ / АДМИН
    ============================================================ */
 function renderProfile(){
-  const u = currentUser, area = document.getElementById('mainArea');
+  const u = currentUser; if(!u) return;
+  const area = document.getElementById('mainArea'); if(!area) return;
   area.innerHTML = `<div class="panel"><div class="page-head"><h1>Профиль</h1></div>
     <div class="card"><div style="display:flex;gap:16px;align-items:center;margin-bottom:16px">
       <div class="avatar" style="width:80px;height:80px;font-size:28px">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||u.login)[0].toUpperCase()}</div>
@@ -1137,15 +1186,15 @@ function uploadBg(inp){
   r.readAsDataURL(f);
 }
 async function saveProfile(){
-  const nick = document.getElementById('pNick').value.trim();
-  const bio = document.getElementById('pBio').value;
+  const nick = document.getElementById('pNick')?.value.trim() || '';
+  const bio = document.getElementById('pBio')?.value || '';
   if(nick) currentUser.nickname = nick;
   currentUser.bio = bio;
   try{ await updateDoc(doc(db,'users',currentUser.login), {nickname:currentUser.nickname, bio}); }catch(e){}
   toast('Профиль сохранён'); renderSideUser();
 }
 function renderSettings(){
-  const area = document.getElementById('mainArea');
+  const area = document.getElementById('mainArea'); if(!area || !currentUser) return;
   area.innerHTML = `<div class="panel"><div class="page-head"><h1>Настройки</h1></div><div class="card">
     <div class="field"><label><input type="checkbox" id="setCall" ${currentUser.canCall?'checked':''}> Разрешить звонки</label></div>
     <div class="field"><label><input type="checkbox" id="setWrite" ${currentUser.canWrite?'checked':''}> Разрешить сообщения</label></div>
@@ -1155,17 +1204,17 @@ function renderSettings(){
   addSnowCaps();
 }
 async function saveSettings(){
-  currentUser.canCall = document.getElementById('setCall').checked;
-  currentUser.canWrite = document.getElementById('setWrite').checked;
-  snowEnabled = document.getElementById('setSnow').checked;
+  currentUser.canCall = document.getElementById('setCall')?.checked || false;
+  currentUser.canWrite = document.getElementById('setWrite')?.checked || false;
+  snowEnabled = document.getElementById('setSnow')?.checked || false;
   const snowLayer = document.getElementById('snowLayer');
   if(snowLayer) snowLayer.style.display = snowEnabled ? 'block' : 'none';
   try{ await updateDoc(doc(db,'users',currentUser.login), {canCall:currentUser.canCall, canWrite:currentUser.canWrite}); }catch(e){}
   toast('Настройки сохранены');
 }
 function renderAdmin(){
-  if(!currentUser.admin){ toast('Доступ только для администратора'); return; }
-  const area = document.getElementById('mainArea');
+  if(!currentUser || !currentUser.admin){ toast('Доступ только для администратора'); return; }
+  const area = document.getElementById('mainArea'); if(!area) return;
   const pendingProducts = productsCache.filter(p=>p.status==='pending');
   const pendingReports = reportsCache.filter(r=>r.status==='pending');
   const pendingDeals = dealReportsCache.filter(r=>r.status==='pending');
