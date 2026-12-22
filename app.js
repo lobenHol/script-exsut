@@ -12,15 +12,14 @@ const firebaseConfig = {
 };
 
 const ADMIN_LOGIN = 'miki';
-const ADMIN_PASS  = 'artemiliked';
-const ANON_PASS   = 'artemiliked';
+const ADMIN_PASS  = '***';
+const ANON_PASS   = '***';
 const LICENSE_PRICE = 320;
 const TX_START = 1200;
 const PAY_TIMEOUT = 15;
 const SHOP_AVATAR = `url("shop-avatar.jpg")`;
 const BACKGROUND_IMAGE = SHOP_AVATAR;
 
-/* РЕКВИЗИТЫ ДЛЯ ОПЛАТЫ (показываются после выбора способа) */
 const PAY_DETAILS = {
   card: {
     title: 'Банковская карта',
@@ -61,12 +60,13 @@ let activeChat = null;
 let activeView = 'market';
 let ordersCache = [];
 let dealReportsCache = [];
+let refundsCache = [];
 let dealTimers = {};
 let adminInChat = {};
 let snowEnabled = true;
 let productsCache = [], purchasesCache = [], reviewsCache = [], txsCache = [];
 let reportsCache = [], accountReportsCache = [], modLogsCache = [], callsCache = [], scriptsCache = [];
-let unsubMessages=null, unsubUsers=null, unsubProducts=null, unsubPurchases=null, unsubReviews=null, unsubTxs=null, unsubReports=null, unsubAccountReports=null, unsubModLogs=null, unsubCalls=null, unsubScripts=null, unsubOrders=null, unsubDealReports=null;
+let unsubMessages=null, unsubUsers=null, unsubProducts=null, unsubPurchases=null, unsubReviews=null, unsubTxs=null, unsubReports=null, unsubAccountReports=null, unsubModLogs=null, unsubCalls=null, unsubScripts=null, unsubOrders=null, unsubDealReports=null, unsubRefunds=null;
 let searchResults = [], marketFilter = 'all', marketQuery = '';
 let payTimer = null, currentTx = null, payMethod = 'card';
 let callState = { active:false, type:null, stream:null, recorder:null, chunks:[] };
@@ -108,7 +108,7 @@ function fmtDate(ts){
 }
 
 /* ============================================================
-   ЗАГРУЗКА + СНЕГОПАД
+   ЗАГРУЗКА + СНЕГОПАД (без сугробов)
    ============================================================ */
 const loaderBg = document.getElementById('loaderBg');
 if(loaderBg) loaderBg.style.setProperty('--bgimg', BACKGROUND_IMAGE);
@@ -144,19 +144,6 @@ const loadTimer = setInterval(()=>{
   const pct = document.getElementById('loadPct');
   if(pct) pct.textContent = Math.floor(loadProgress)+'%';
 }, 100);
-
-/* ============================================================
-   СУГРОБЫ (сверху панелей)
-   ============================================================ */
-function addSnowCaps(root){
-  const els = (root || document).querySelectorAll('.panel, .card, .market-hero, .market-banner, .pay-panel, .chat-side, .chat-main, .chat-top, .messages, .composer, .sidebar, .auth-box');
-  els.forEach(el=>{
-    if(el.querySelector(':scope > .snow-cap')) return;
-    const cap = document.createElement('div');
-    cap.className = 'snow-cap ' + (el.classList.contains('card') ? 'thin' : (el.classList.contains('market-hero') || el.classList.contains('market-banner')) ? 'thick' : '');
-    el.appendChild(cap);
-  });
-}
 
 /* ============================================================
    СТРАНЫ
@@ -352,7 +339,7 @@ async function doLogin(){
 function logout(){
   try{ signOut(auth); }catch(e){}
   currentUser = null;
-  [unsubUsers,unsubScripts,unsubTxs,unsubReports,unsubAccountReports,unsubModLogs,unsubCalls,unsubProducts,unsubPurchases,unsubReviews,unsubOrders,unsubDealReports].forEach(f=>{ try{ f && f(); }catch(e){} });
+  [unsubUsers,unsubScripts,unsubTxs,unsubReports,unsubAccountReports,unsubModLogs,unsubCalls,unsubProducts,unsubPurchases,unsubReviews,unsubOrders,unsubDealReports,unsubRefunds].forEach(f=>{ try{ f && f(); }catch(e){} });
   if(unsubMessages){ unsubMessages(); unsubMessages = null; }
   if(payTimer){ clearInterval(payTimer); payTimer = null; }
   document.getElementById('app')?.classList.remove('active');
@@ -395,7 +382,7 @@ function subscribeAll(){
   subscribeUsers(); subscribeScripts(); subscribeTxs();
   subscribeReports(); subscribeAccountReports(); subscribeModLogs(); subscribeCalls();
   subscribeProducts(); subscribePurchases(); subscribeReviews();
-  subscribeOrders(); subscribeDealReports();
+  subscribeOrders(); subscribeDealReports(); subscribeRefunds();
 }
 function subscribeUsers(){
   if(unsubUsers) unsubUsers();
@@ -483,6 +470,7 @@ function subscribeOrders(){
     ordersCache = [];
     snap.forEach(d=>ordersCache.push({id:d.id, ...d.data()}));
     if(activeView==='chats' && activeChat) openChat(activeChat);
+    if(activeView==='admin') renderAdmin();
   }, err=>{ console.warn('orders:', err.message); });
 }
 function subscribeDealReports(){
@@ -493,6 +481,14 @@ function subscribeDealReports(){
     if(activeView==='admin') renderAdmin();
   }, err=>{ console.warn('dealReports:', err.message); });
 }
+function subscribeRefunds(){
+  if(unsubRefunds) unsubRefunds();
+  unsubRefunds = onSnapshot(collection(db,'refunds'), snap=>{
+    refundsCache = [];
+    snap.forEach(d=>refundsCache.push({id:d.id, ...d.data()}));
+    if(activeView==='admin') renderAdmin();
+  }, err=>{ console.warn('refunds:', err.message); });
+}
 
 /* ============================================================
    НАВИГАЦИЯ
@@ -502,7 +498,6 @@ function enterApp(){
   renderNav();
   renderSideUser();
   switchView('market');
-  addSnowCaps();
 }
 function renderNav(){
   const nav = document.getElementById('nav');
@@ -544,7 +539,6 @@ function switchView(view){
   else if(view==='profile') renderProfile();
   else if(view==='settings') renderSettings();
   else if(view==='admin') renderAdmin();
-  addSnowCaps();
 }
 
 /* ============================================================
@@ -581,7 +575,6 @@ function renderMarket(){
     `<button class="chip ${marketFilter===id?'active':''}" onclick="marketFilter='${id}';renderMarket()">${label}</button>`
   ).join('');
   renderMarketGrid();
-  addSnowCaps();
 }
 function renderMarketGrid(){
   const grid = document.getElementById('marketGrid'); if(!grid) return;
@@ -701,7 +694,6 @@ function renderPublish(){
       <button class="btn" onclick="submitProduct()">Отправить на модерацию</button>
     </div>
   </div>`;
-  addSnowCaps();
 }
 async function submitProduct(){
   const title = document.getElementById('prTitle')?.value.trim() || '';
@@ -725,11 +717,10 @@ async function submitProduct(){
 }
 
 /* ============================================================
-   ОПЛАТА ЛИЦЕНЗИИ / ПОКУПКА ЛОТА
+   ОПЛАТА (без демо, с уведомлением админу о лицензии)
    ============================================================ */
 function renderPayPage(){
   const area = document.getElementById('mainArea'); if(!area) return;
-  /* Если таймера/заказа ещё нет — показываем экран выбора способа без таймера (как на 2 фото) */
   area.innerHTML = `<div class="panel">
     <div class="page-head">
       <div>
@@ -737,7 +728,6 @@ function renderPayPage(){
         <p>Проверьте данные заказа и выберите способ оплаты.</p>
       </div>
     </div>
-
     <div class="pay-layout">
       <div class="pay-panel">
         <div class="pay-item">
@@ -748,10 +738,9 @@ function renderPayPage(){
         <div class="pay-row"><span class="k">Продавец</span><span>ScriptMarket</span></div>
         <div class="pay-row"><span class="k">Права использования</span><span>Личное использование, без передачи третьим лицам</span></div>
         <div class="pay-row"><span class="k">Поддержка</span><span>30 дней от продавца</span></div>
-        <div class="pay-note">После оплаты вы попадёте в чат с продавцом: продавец передаст товар, вы подтвердите получение — и только тогда сделка завершится.</div>
+        <div class="pay-note">После оплаты заявка уходит администратору. Он проверит и выдаст лицензию. Уведомление появится в «Чате».</div>
         <button class="btn gold" onclick="goToPayForm()">Перейти к оплате</button>
       </div>
-
       <div class="pay-panel">
         <h3>Транзакция</h3>
         <div class="pay-steps">
@@ -759,52 +748,40 @@ function renderPayPage(){
           <div class="pay-step"><div class="dot">2</div>Оплачено</div>
           <div class="pay-step"><div class="dot">3</div>Завершено</div>
         </div>
-        <div class="pay-note">Таймер появится после нажатия «Перейти к оплате» и выбора способа.</div>
+        <div class="pay-note">Таймер появится после выбора способа оплаты.</div>
       </div>
     </div>
   </div>`;
-  addSnowCaps();
 }
 
 function goToPayForm(){
   const area = document.getElementById('mainArea'); if(!area) return;
   area.innerHTML = `<div class="panel">
-    <div class="page-head">
-      <div>
-        <h1>Способ оплаты</h1>
-        <p>Выберите удобный способ оплаты.</p>
-      </div>
-    </div>
-
+    <div class="page-head"><div><h1>Способ оплаты</h1><p>Выберите удобный способ оплаты.</p></div></div>
     <div class="pay-layout">
       <div class="pay-panel">
         <h3>Способ оплаты</h3>
         <div class="pay-methods">
           <div class="pay-method ${payMethod==='card'?'active':''}" onclick="payMethod='card';goToPayForm()">
-            <div class="pm-radio"></div>
-            <div class="pm-icon">💳</div>
+            <div class="pm-radio"></div><div class="pm-icon">💳</div>
             <div><div class="pm-name">Банковская карта</div><div class="pm-note">Быстро и безопасно</div></div>
           </div>
           <div class="pay-method ${payMethod==='other'?'active':''}" onclick="payMethod='other';goToPayForm()">
-            <div class="pm-radio"></div>
-            <div class="pm-icon">•••</div>
+            <div class="pm-radio"></div><div class="pm-icon">•••</div>
             <div><div class="pm-name">Другой способ</div><div class="pm-note">ЮMoney, СБП и другие</div></div>
           </div>
         </div>
-
         <div class="pay-req">
           <div style="font-weight:700;margin-bottom:6px">${PAY_DETAILS[payMethod].title}</div>
           ${PAY_DETAILS[payMethod].lines.map(l=>`<div>${l}</div>`).join('')}
         </div>
-
-        <button class="pay-confirm" onclick="createOrderAndPay()">🔒 Перейти к оплате</button>
-        <div class="pay-note">Оплата производится через защищённого платёжного провайдера. На этой странице не отображаются данные вашей карты.</div>
+        <button class="pay-confirm" onclick="createOrderAndPay()">🔒 Я оплатил</button>
+        <div class="pay-note">Оплата производится через защищённого платёжного провайдера.</div>
         <div style="display:flex;justify-content:space-between;margin-top:10px">
           <button class="btn ghost small" onclick="switchView('pay')">← Назад к заказу</button>
           <button class="btn ghost small" onclick="cancelOrder()">Отменить заказ</button>
         </div>
       </div>
-
       <div class="pay-panel">
         <h3>Транзакция</h3>
         <div class="pay-steps">
@@ -817,12 +794,10 @@ function goToPayForm(){
           <div class="timer" id="payTimer">15:00</div>
           <div class="bar"><i id="payBar" style="width:100%"></i></div>
         </div>
-        <div class="pay-note">После оплаты вы попадёте в чат с продавцом.</div>
+        <div class="pay-note">После нажатия «Я оплатил» администратор проверит платёж и выдаст лицензию.</div>
       </div>
     </div>
   </div>`;
-  addSnowCaps();
-  /* запускаем таймер только здесь, после выбора способа */
   startPayTimer();
 }
 
@@ -835,35 +810,27 @@ function startPayTimer(){
     const t = document.getElementById('payTimer'), b = document.getElementById('payBar');
     if(t) t.textContent = `${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
     if(b) b.style.width = (l/(PAY_TIMEOUT*60000))*100 + '%';
-    if(l<=0){
-      clearInterval(payTimer); payTimer = null;
-      toast('Время оплаты истекло');
-      cancelOrder(true);
-    }
+    if(l<=0){ clearInterval(payTimer); payTimer=null; toast('Время оплаты истекло'); }
   };
   tick();
   payTimer = setInterval(tick, 1000);
 }
 
-function cancelOrder(silent){
-  if(payTimer){ clearInterval(payTimer); payTimer = null; }
-  /* вернуть лот, если он был помечен sold */
+function cancelOrder(){
+  if(payTimer){ clearInterval(payTimer); payTimer=null; }
   if(currentTx && currentTx.productId){
     const prod = productsCache.find(x=>x.id===currentTx.productId);
-    if(prod && prod.status === 'sold'){
-      updateDoc(doc(db,'products',prod.id), {status:'approved'}).catch(()=>{});
-    }
+    if(prod && prod.status === 'sold') updateDoc(doc(db,'products',prod.id), {status:'approved'}).catch(()=>{});
   }
   currentTx = null;
-  if(!silent) toast('Заказ отменён');
+  toast('Заказ отменён');
   switchView('pay');
 }
 
+/* «Я оплатил» — уведомляем админа, не выдаём лицензию автоматически */
 async function createOrderAndPay(){
   if(!currentTx) currentTx = { txNumber:'№'+(TX_START + txsCache.length), time:Date.now(), expiresAt:Date.now()+PAY_TIMEOUT*60000, item:'Лицензия ScriptExsut', price:LICENSE_PRICE };
   currentTx.method = payMethod;
-  toast('Заказ создан. Ожидайте подтверждения оплаты.');
-  /* создаём запись в txs */
   try{
     const ref = await addDoc(collection(db,'txs'), {
       txNumber: currentTx.txNumber,
@@ -875,10 +842,22 @@ async function createOrderAndPay(){
     });
     currentTx.id = ref.id;
   }catch(e){}
-  toast('Оплата подтверждена. Переход в чат с продавцом…');
-  /* переходим в чат с продавцом (или поддержку для лицензии) */
-  const seller = currentTx.seller || (currentTx.productId ? (productsCache.find(p=>p.id===currentTx.productId)?.author) : null) || 'support';
-  openChat(seller);
+  /* уведомление админу */
+  try{
+    await addDoc(collection(db,'adminNotices'), {
+      type:'license_payment',
+      login: currentUser.login,
+      txNumber: currentTx.txNumber,
+      amount: currentTx.price,
+      method: payMethod,
+      text:`Игрок @${currentUser.login} сообщил об оплате лицензии ${currentTx.txNumber} (${currentTx.price} ₽). Проверьте и выдайте лицензию.`,
+      time: Date.now(),
+      status:'new'
+    });
+  }catch(e){}
+  toast('Заявка отправлена администратору. Ожидайте выдачи лицензии.');
+  /* переходим в чат с поддержкой */
+  openChat('support');
   switchView('chats');
 }
 
@@ -899,22 +878,32 @@ function openPayForProduct(id){
 }
 
 /* ============================================================
-   МОИ ПОКУПКИ
+   МОИ ПОКУПКИ / ЗАКАЗЫ
    ============================================================ */
 function renderPurchases(){
   const area = document.getElementById('mainArea'); if(!area) return;
   const my = purchasesCache.filter(p=>p.buyer===currentUser.login);
-  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои покупки</h1></div><div class="card">
+  const myOrders = ordersCache.filter(o=>o.buyer===currentUser.login || o.seller===currentUser.login);
+  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои покупки и заказы</h1></div>
+    <div class="card"><h3>Заказы</h3>
+    ${myOrders.length ? myOrders.map(o=>`
+      <div class="card" style="padding:14px">
+        <h4>Заказ №${o.id} — ${o.buyer===currentUser.login?'покупка':'продажа'}</h4>
+        <div class="desc" style="font-size:13px;color:#aab3c7">Статус: ${o.status} · ${o.price} ₽</div>
+        <button class="btn small" onclick="openOrderChat('${o.id}')">Открыть чат заказа</button>
+      </div>`).join('') : '<div style="color:#8b95aa;font-size:13px">Заказов пока нет</div>'}
+    </div>
+    <div class="card"><h3>Покупки</h3>
     ${my.length ? my.map(p=>{
       const prod = productsCache.find(x=>x.id===p.productId);
       return `<div class="card" style="padding:14px"><h4>${escapeHtml(prod?prod.title:'Товар')}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${fmtDate(p.time)} · ${p.price} ₽</div></div>`;
     }).join('') : '<div style="color:#8b95aa;font-size:13px">Покупок пока нет</div>'}
-  </div></div>`;
-  addSnowCaps();
+    </div>
+  </div>`;
 }
 
 /* ============================================================
-   ЧАТЫ
+   ЧАТЫ (исправлено: сообщения реально сохраняются и видны)
    ============================================================ */
 let chatSearch = '';
 function renderChats(){
@@ -928,19 +917,17 @@ function renderChats(){
   </div>`;
   renderChatsList();
   if(activeChat) openChat(activeChat);
-  else {
-    const cm = document.getElementById('chatMain');
-    if(cm) cm.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#8b95aa">Выберите чат слева</div>`;
-  }
-  addSnowCaps();
+  else { const cm = document.getElementById('chatMain'); if(cm) cm.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:#8b95aa">Выберите чат слева</div>`; }
 }
 function renderChatsList(){
   const list = document.getElementById('chatList'); if(!list || !currentUser) return;
   let html = '';
   html += `<div class="chat-item ${activeChat==='support'?'active':''}" onclick="openChat('support')"><div class="avatar">🛡</div><div class="chat-meta"><div class="chat-name">Поддержка <span class="verified">✔</span></div><div class="chat-prev">Официальный чат</div></div></div>`;
   const q = chatSearch.trim().toLowerCase();
-  (currentUser.friends||[]).forEach(other=>{
-    const u = usersCache[other]; if(!u) return;
+  const all = new Set([...(currentUser.friends||[]), ...ordersCache.filter(o=>o.buyer===currentUser.login||o.seller===currentUser.login).map(o=>o.buyer===currentUser.login?o.seller:o.buyer)]);
+  all.forEach(other=>{
+    if(!other || other===currentUser.login) return;
+    const u = usersCache[other] || {};
     if(q && !(other.includes(q) || (u.nickname||'').toLowerCase().includes(q))) return;
     html += `<div class="chat-item ${activeChat===other?'active':''}" onclick="openChat('${other}')"><div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||other)[0].toUpperCase()}</div><div class="chat-meta"><div class="chat-name">${escapeHtml(u.nickname||other)} ${u.verified?'<span class="verified">✔</span>':''}</div><div class="chat-prev">@${other}</div></div></div>`;
   });
@@ -955,7 +942,6 @@ function openChat(other){
   let title = other==='support' ? 'Поддержка' : '@'+other;
   const u = usersCache[other];
   if(u) title = (u.nickname||other);
-
   const mySale = ordersCache.find(o => o.seller === currentUser.login && o.buyer === other && o.status === 'paid');
   const myOrder = ordersCache.find(o => o.buyer === currentUser.login && o.seller === other && o.status === 'seller_done');
 
@@ -977,7 +963,6 @@ function openChat(other){
       <input type="text" id="msgInput" placeholder="Написать сообщение…" onkeydown="if(event.key==='Enter')sendMsg()">
       <button class="icon-btn" onclick="sendMsg()">➤</button>
     </div>`;
-
   if(unsubMessages){ unsubMessages(); unsubMessages = null; }
   const key = other==='support' ? 'support__'+currentUser.login : chatKey(currentUser.login, other);
   const msgsRef = collection(db,'chats',key,'messages');
@@ -987,8 +972,7 @@ function openChat(other){
     const msgs = []; snap.forEach(d=>msgs.push({id:d.id, ...d.data()}));
     box.innerHTML = msgs.map(m=>renderMsg(m)).join('');
     box.scrollTop = box.scrollHeight;
-  });
-  addSnowCaps();
+  }, err=>{ toast('Ошибка чата: '+err.message); });
 }
 function renderMsg(m){
   let media = '';
@@ -1048,13 +1032,8 @@ function attachPhoto(){
   };
   i.click();
 }
-function showImg(src){
-  const el = document.getElementById('imgModalSrc'); if(el) el.src = src;
-  document.getElementById('imgModal')?.classList.add('active');
-}
-function closeModal(id){
-  document.getElementById(id)?.classList.remove('active');
-}
+function showImg(src){ const el = document.getElementById('imgModalSrc'); if(el) el.src = src; document.getElementById('imgModal')?.classList.add('active'); }
+function closeModal(id){ document.getElementById(id)?.classList.remove('active'); }
 
 /* ГОЛОСОВЫЕ */
 let recorder = null, recChunks = [];
@@ -1083,21 +1062,9 @@ function toggleVoice(){
 }
 
 /* ЗАГЛУШКИ ЗВОНКОВ */
-function startCall(type){
-  toast('Звонки скоро появятся');
-  const callModal = document.getElementById('callModal');
-  if(callModal){
-    const t = document.getElementById('callTitle');
-    if(t) t.textContent = (type==='video'?'Видеозвонок':'Звонок') + ' → ' + (activeChat==='support'?'Поддержка':activeChat||'');
-    callModal.classList.add('active');
-  }
-}
+function startCall(type){ toast('Звонки скоро появятся'); }
 function toggleMute(){ toast('Микрофон переключён'); }
-function endCall(){
-  if(callState.stream) callState.stream.getTracks().forEach(t=>t.stop());
-  callState = {active:false,type:null,stream:null,recorder:null,chunks:[]};
-  document.getElementById('callModal')?.classList.remove('active');
-}
+function endCall(){ document.getElementById('callModal')?.classList.remove('active'); }
 function downloadRecording(){ toast('Запись скачивается'); }
 
 /* ============================================================
@@ -1110,11 +1077,7 @@ async function sellerMarkDone(orderId){
     const o = ordersCache.find(x=>x.id===orderId);
     if(o){
       const key = chatKey(o.buyer, o.seller);
-      await addDoc(collection(db,'chats',key,'messages'), {
-        from:'system',
-        text:'Продавец передал товар. Покупатель, подтвердите получение.',
-        time:Date.now(), timeStr:nowTime()
-      });
+      await addDoc(collection(db,'chats',key,'messages'), { from:'system', text:'Продавец передал товар. Покупатель, подтвердите получение.', time:Date.now(), timeStr:nowTime() });
       startConfirmTimer(orderId);
     }
   }catch(e){ toast('Ошибка: '+e.message); }
@@ -1125,32 +1088,19 @@ function startConfirmTimer(orderId){
     const o = ordersCache.find(x=>x.id===orderId);
     if(!o || o.status !== 'seller_done') return;
     try{
-      await addDoc(collection(db,'adminNotices'), {
-        type:'order_confirm_timeout',
-        orderId,
-        buyer:o.buyer,
-        seller:o.seller,
-        text:`Покупатель @${o.buyer} не подтвердил заказ №${orderId} в течение 5 минут.`,
-        time:Date.now(),
-        status:'new'
-      });
+      await addDoc(collection(db,'adminNotices'), { type:'order_confirm_timeout', orderId, buyer:o.buyer, seller:o.seller, text:`Покупатель @${o.buyer} не подтвердил заказ №${orderId} в течение 5 минут.`, time:Date.now(), status:'new' });
       toast('Администратор уведомлён о задержке подтверждения');
     }catch(e){}
   }, 5*60*1000);
 }
 async function buyerConfirmReceive(orderId){
-  const o = ordersCache.find(x=>x.id===orderId);
-  if(!o) return;
+  const o = ordersCache.find(x=>x.id===orderId); if(!o) return;
   try{
     await updateDoc(doc(db,'orders',orderId), {status:'completed', buyerConfirmedAt:Date.now(), reviewAllowed:true});
     if(dealTimers[orderId]){ clearTimeout(dealTimers[orderId]); delete dealTimers[orderId]; }
     toast('Получение подтверждено. Деньги отправлены продавцу.');
     const key = chatKey(o.buyer, o.seller);
-    await addDoc(collection(db,'chats',key,'messages'), {
-      from:'system',
-      text:'Покупатель подтвердил получение. Сделка завершена, средства переданы продавцу.',
-      time:Date.now(), timeStr:nowTime()
-    });
+    await addDoc(collection(db,'chats',key,'messages'), { from:'system', text:'Покупатель подтвердил получение. Сделка завершена, средства переданы продавцу.', time:Date.now(), timeStr:nowTime() });
   }catch(e){ toast('Ошибка: '+e.message); }
 }
 async function reportDeal(orderId){
@@ -1158,16 +1108,9 @@ async function reportDeal(orderId){
   const reason = prompt('Причина жалобы на сделку:'); if(!reason) return;
   try{
     const key = chatKey(o.buyer, o.seller);
-    await addDoc(collection(db,'dealReports'), {
-      orderId, buyer:o.buyer, seller:o.seller, reason,
-      reporter: currentUser.login, time:Date.now(), status:'pending', chatKey:key
-    });
+    await addDoc(collection(db,'dealReports'), { orderId, buyer:o.buyer, seller:o.seller, reason, reporter: currentUser.login, time:Date.now(), status:'pending', chatKey:key });
     adminInChat[key] = true;
-    await addDoc(collection(db,'chats',key,'messages'), {
-      from:'system',
-      text:'Администратор подключился к чату для решения проблемы.',
-      time:Date.now(), timeStr:nowTime()
-    });
+    await addDoc(collection(db,'chats',key,'messages'), { from:'system', text:'Администратор подключился к чату для решения проблемы.', time:Date.now(), timeStr:nowTime() });
     toast('Жалоба отправлена. Администратор подключился к чату.');
   }catch(e){ toast('Ошибка: '+e.message); }
 }
@@ -1208,6 +1151,42 @@ async function adminCancelDeal(reportId){
   }catch(e){ toast('Ошибка: '+e.message); }
 }
 
+/* ЗАПРОС ВОЗВРАТА (из профиля игрока) */
+async function requestRefund(){
+  const reason = prompt('Причина возврата:'); if(!reason) return;
+  try{
+    await addDoc(collection(db,'refunds'), {
+      login: currentUser.login,
+      reason,
+      time: Date.now(),
+      status: 'pending'
+    });
+    await addDoc(collection(db,'adminNotices'), {
+      type:'refund_request',
+      login: currentUser.login,
+      reason,
+      text:`Игрок @${currentUser.login} запросил возврат. Причина: ${reason}`,
+      time: Date.now(),
+      status:'new'
+    });
+    toast('Запрос возврата отправлен администратору');
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function adminApproveRefund(id){
+  try{
+    await updateDoc(doc(db,'refunds',id), {status:'approved'});
+    toast('Возврат подтверждён');
+    renderAdmin();
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function adminRejectRefund(id){
+  try{
+    await updateDoc(doc(db,'refunds',id), {status:'rejected'});
+    toast('Возврат отклонён');
+    renderAdmin();
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+
 /* ============================================================
    ПРОФИЛЬ / НАСТРОЙКИ / АДМИН
    ============================================================ */
@@ -1240,8 +1219,8 @@ function renderProfile(){
         <div class="field"><label>Фон</label><input type="file" accept="image/*" onchange="uploadBg(this)"></div>
       </div>
       <button class="btn" onclick="saveProfile()">Сохранить</button>
+      <button class="btn ghost" style="margin-top:10px" onclick="requestRefund()">Запросить возврат</button>
     </div></div>`;
-  addSnowCaps();
 }
 function uploadAvatar(inp){
   const f = inp.files[0]; if(!f) return;
@@ -1279,7 +1258,6 @@ function renderSettings(){
     <div class="field"><label><input type="checkbox" id="setSnow" ${snowEnabled?'checked':''}> Анимация снегопада</label></div>
     <button class="btn" onclick="saveSettings()">Сохранить</button></div>
     <div class="card"><h3>Выход</h3><button class="btn ghost" onclick="logout()">Выйти из аккаунта</button></div></div>`;
-  addSnowCaps();
 }
 async function saveSettings(){
   currentUser.canCall = document.getElementById('setCall')?.checked || false;
@@ -1296,31 +1274,77 @@ function renderAdmin(){
   const pendingProducts = productsCache.filter(p=>p.status==='pending');
   const pendingReports = reportsCache.filter(r=>r.status==='pending');
   const pendingDeals = dealReportsCache.filter(r=>r.status==='pending');
+  const pendingRefunds = refundsCache.filter(r=>r.status==='pending');
   area.innerHTML = `<div class="panel"><div class="page-head"><h1>Админ-панель</h1></div>
+    <div class="card"><h3>💳 Заявки на лицензию (${txsCache.filter(t=>t.status==='pending').length})</h3>
+      ${txsCache.filter(t=>t.status==='pending').length ? txsCache.filter(t=>t.status==='pending').map(t=>`
+        <div class="card" style="padding:14px">
+          <h4>${escapeHtml(t.txNumber)} — @${escapeHtml(t.login)} — ${t.amount} ₽</h4>
+          <div class="desc" style="font-size:13px;color:#aab3c7">Способ: ${escapeHtml(t.method||'')} · ${fmtDate(t.time)}</div>
+          <button class="btn small gold" onclick="adminApproveTx('${t.id}','${t.login}')">Выдать лицензию</button>
+          <button class="btn small ghost" onclick="adminRejectTx('${t.id}')">Отклонить</button>
+        </div>`).join('') : '<div style="color:#8b95aa">Нет заявок</div>'}
+    </div>
+    <div class="card"><h3>↩️ Возвраты (${pendingRefunds.length})</h3>
+      ${pendingRefunds.length ? pendingRefunds.map(r=>`
+        <div class="card" style="padding:14px">
+          <h4>@${escapeHtml(r.login)} — ${fmtDate(r.time)}</h4>
+          <div class="desc">Причина: ${escapeHtml(r.reason)}</div>
+          <button class="btn small gold" onclick="adminApproveRefund('${r.id}')">Подтвердить</button>
+          <button class="btn small ghost" onclick="adminRejectRefund('${r.id}')">Отклонить</button>
+        </div>`).join('') : '<div style="color:#8b95aa">Нет запросов</div>'}
+    </div>
     <div class="card"><h3>🛒 Товары на модерации (${pendingProducts.length})</h3>
-      ${pendingProducts.length
-        ? pendingProducts.map(p=>`<div class="card" style="padding:14px"><h4>${escapeHtml(p.title)} — @${escapeHtml(p.author)}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${escapeHtml(p.desc)}</div><button class="btn small gold" onclick="approveProduct('${p.id}')">Одобрить</button> <button class="btn small ghost" onclick="rejectProduct('${p.id}')">Отклонить</button></div>`).join('')
-        : '<div style="color:#8b95aa">Нет товаров</div>'}
+      ${pendingProducts.length ? pendingProducts.map(p=>`
+        <div class="card" style="padding:14px">
+          <h4>${escapeHtml(p.title)} — @${escapeHtml(p.author)}</h4>
+          <div class="desc" style="font-size:13px;color:#aab3c7">${escapeHtml(p.desc)}</div>
+          <button class="btn small gold" onclick="approveProduct('${p.id}')">Одобрить</button>
+          <button class="btn small ghost" onclick="rejectProduct('${p.id}')">Отклонить</button>
+        </div>`).join('') : '<div style="color:#8b95aa">Нет товаров</div>'}
     </div>
     <div class="card"><h3>⚖️ Жалобы на сделки (${pendingDeals.length})</h3>
-      ${pendingDeals.length
-        ? pendingDeals.map(r=>`<div class="card" style="padding:14px"><h4>Заказ №${r.orderId} — @${escapeHtml(r.buyer)} ↔ @${escapeHtml(r.seller)}</h4><div class="desc" style="font-size:13px;color:#aab3c7">Причина: ${escapeHtml(r.reason)} · от @${escapeHtml(r.reporter)}</div>
+      ${pendingDeals.length ? pendingDeals.map(r=>`
+        <div class="card" style="padding:14px">
+          <h4>Заказ №${r.orderId} — @${escapeHtml(r.buyer)} ↔ @${escapeHtml(r.seller)}</h4>
+          <div class="desc">Причина: ${escapeHtml(r.reason)} · от @${escapeHtml(r.reporter)}</div>
           <button class="btn small" onclick="adminOpenDealChat('${r.id}')">Открыть чат сделки</button>
           <button class="btn small gold" onclick="adminRefundDeal('${r.id}')">Оформить возврат</button>
           <button class="btn small" onclick="adminConfirmDeal('${r.id}')">Подтвердить сделку</button>
-          <button class="btn small ghost" onclick="adminCancelDeal('${r.id}')">Отменить заказ</button></div>`).join('')
-        : '<div style="color:#8b95aa">Жалоб нет</div>'}
+          <button class="btn small ghost" onclick="adminCancelDeal('${r.id}')">Отменить заказ</button>
+        </div>`).join('') : '<div style="color:#8b95aa">Жалоб нет</div>'}
     </div>
     <div class="card"><h3>⚠️ Жалобы на сообщения (${pendingReports.length})</h3>
-      ${pendingReports.length
-        ? pendingReports.map(r=>`<div class="card" style="padding:14px"><h4>@${escapeHtml(r.reporter)} → @${escapeHtml(r.from)}</h4><div class="desc">${escapeHtml(r.reason)}</div><div class="code">${escapeHtml(r.text||'')}</div></div>`).join('')
-        : '<div style="color:#8b95aa">Жалоб нет</div>'}
+      ${pendingReports.length ? pendingReports.map(r=>`
+        <div class="card" style="padding:14px">
+          <h4>@${escapeHtml(r.reporter)} → @${escapeHtml(r.from)}</h4>
+          <div class="desc">${escapeHtml(r.reason)}</div>
+          <div class="code">${escapeHtml(r.text||'')}</div>
+        </div>`).join('') : '<div style="color:#8b95aa">Жалоб нет</div>'}
     </div>
     <div class="card"><h3>👥 Игроки</h3><table><tr><th>Логин</th><th>Статус</th><th>Действия</th></tr>
-      ${Object.values(usersCache).map(u=>`<tr><td>@${escapeHtml(u.login)}</td><td>${u.blocked?'<span class="tag bad">БЛОК</span>':'<span class="tag ok">АКТИВЕН</span>'}</td><td><button class="btn small" onclick="adminLicense('${u.login}')">Лицензия</button> <button class="btn small ghost" onclick="adminBlock('${u.login}')">${u.blocked?'Разблок':'Блок'}</button></td></tr>`).join('')}
+      ${Object.values(usersCache).map(u=>`<tr>
+        <td>@${escapeHtml(u.login)}</td>
+        <td>${u.blocked?'<span class="tag bad">БЛОК</span>':'<span class="tag ok">АКТИВЕН</span>'}</td>
+        <td>
+          <button class="btn small" onclick="adminLicense('${u.login}')">Лицензия</button>
+          <button class="btn small ghost" onclick="adminBlock('${u.login}')">${u.blocked?'Разблок':'Блок'}</button>
+          <button class="btn small ghost" onclick="openProfileCard('${u.login}')">Профиль</button>
+        </td>
+      </tr>`).join('')}
     </table></div>
   </div>`;
-  addSnowCaps();
+}
+async function adminApproveTx(id, login){
+  try{ await updateDoc(doc(db,'txs',id), {status:'approved'}); }catch(e){}
+  try{ await updateDoc(doc(db,'users',login), {licensed:true}); }catch(e){}
+  toast('Лицензия выдана @'+login);
+  renderAdmin();
+}
+async function adminRejectTx(id){
+  try{ await updateDoc(doc(db,'txs',id), {status:'rejected'}); }catch(e){}
+  toast('Заявка отклонена');
+  renderAdmin();
 }
 async function approveProduct(id){ try{ await updateDoc(doc(db,'products',id), {status:'approved'}); }catch(e){} toast('Товар одобрен'); renderAdmin(); }
 async function rejectProduct(id){ try{ await updateDoc(doc(db,'products',id), {status:'rejected'}); }catch(e){} toast('Товар отклонён'); renderAdmin(); }
@@ -1344,5 +1368,6 @@ Object.assign(window, {
   uploadAvatar, uploadBg, saveProfile, renderSettings, saveSettings, renderAdmin,
   approveProduct, rejectProduct, adminLicense, adminBlock, sellerMarkDone,
   buyerConfirmReceive, reportDeal, adminOpenDealChat, adminRefundDeal,
-  adminConfirmDeal, adminCancelDeal
+  adminConfirmDeal, adminCancelDeal, requestRefund, adminApproveRefund,
+  adminRejectRefund, adminApproveTx, adminRejectTx
 });
