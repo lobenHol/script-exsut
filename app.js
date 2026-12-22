@@ -1,5 +1,5 @@
 /* ============================================================
-   КОНФИГ FIREBASE
+   КОНФИГ FIREBASE (актуальный для проекта script-exsut)
    ============================================================ */
 const firebaseConfig = {
   apiKey: "AIzaSyCcjleYfaIRKLm2p8Oc7M7SmwWEZ0pc0fQ",
@@ -178,7 +178,6 @@ function applyAnon(){
 async function ensureAdminExists(){
   const email = ADMIN_LOGIN + '@exsut.local';
   try{
-    // пробуем войти как админ, чтобы создать его в Auth
     await signInWithEmailAndPassword(auth, email, ADMIN_PASS);
     await signOut(auth);
   }catch(e){
@@ -187,7 +186,6 @@ async function ensureAdminExists(){
       await signOut(auth);
     }catch(err){ /* уже существует — ок */ }
   }
-  // создаём/обновляем документ в Firestore
   const adminRef = doc(db,'users',ADMIN_LOGIN);
   const snap = await getDoc(adminRef);
   if(!snap.exists()){
@@ -241,7 +239,6 @@ async function doLogin(){
   try{
     await signInWithEmailAndPassword(auth, login + '@exsut.local', pass);
   }catch(e){
-    // если это админ и его нет в Auth — создаём
     if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
       try{
         await createUserWithEmailAndPassword(auth, login + '@exsut.local', pass);
