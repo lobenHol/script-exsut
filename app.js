@@ -1090,3 +1090,18 @@ function adminExport(){
 document.querySelectorAll('.modal').forEach(m=>{
   m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('active'); });
 });
+
+/* ============================================================
+   ЭКСПОРТ ФУНКЦИЙ В WINDOW (для onclick в HTML)
+   ============================================================ */
+Object.assign(window, {
+  toggleAuth, unlockAnon, applyAnon, doRegister, doLogin, logout,
+  renderSearch, addFriend, openChat, sendMsg, editMsg, delMsg,
+  attachPhoto, showImg, closeModal, toggleVoice, startCall, toggleMute, endCall,
+  uploadAvatar, uploadBg, removeAvatar, removeBg, saveProfile, renderStories,
+  addStory, removeStory, publishScript, copyScript, useScript, deleteOwnScript,
+  renderBuyPanel, submitTx, saveSettings,
+  adminLicense, adminUnlicense, adminVerify, adminBlock, adminDelete,
+  approveScript, rejectScript, adminDeleteScript, approveTx, rejectTx,
+  adminBroadcast, adminFind, adminExport, switchView
+});
