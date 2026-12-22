@@ -8,7 +8,6 @@
 </head>
 <body>
 
-<!-- ЗАГРУЗКА -->
 <div id="loader">
   <div class="bg" id="loaderBg"></div>
   <div class="vignette"></div>
@@ -18,7 +17,6 @@
   <div class="pct" id="loadPct">0%</div>
 </div>
 
-<!-- АВТОРИЗАЦИЯ -->
 <div class="screen" id="auth">
   <div class="auth-box">
     <h2 id="authTitle">Вход</h2>
@@ -64,7 +62,6 @@
   </div>
 </div>
 
-<!-- ПРИЛОЖЕНИЕ -->
 <div id="app">
   <aside class="sidebar">
     <div class="brand">Script<span>|</span>Exsut</div>
@@ -84,7 +81,10 @@
   </main>
 </div>
 
-<!-- МОДАЛКИ -->
+<div class="modal" id="profileModal">
+  <div class="box profile-card-box" id="profileCardBox"></div>
+</div>
+
 <div class="modal" id="callModal">
   <div class="box">
     <h3 id="callTitle">Звонок…</h3>
@@ -94,6 +94,7 @@
       <button class="mute" onclick="toggleMute()">🔇</button>
       <button class="hang" onclick="endCall()">✖</button>
     </div>
+    <div style="color:#ff8a8a;font-size:12px;margin-top:8px">● Идёт запись</div>
   </div>
 </div>
 
