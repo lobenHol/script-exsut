@@ -130,11 +130,11 @@ const loadTimer = setInterval(()=>{
    СУГРОБЫ
    ============================================================ */
 function addSnowCaps(root){
-  const els = (root || document).querySelectorAll('.panel, .card, .market-banner, .pay-panel, .chat-side, .chat-main, .chat-top, .messages, .composer, .sidebar, .auth-box');
+  const els = (root || document).querySelectorAll('.panel, .card, .market-hero, .market-banner, .pay-panel, .chat-side, .chat-main, .chat-top, .messages, .composer, .sidebar, .auth-box');
   els.forEach(el=>{
     if(el.querySelector(':scope > .snow-cap')) return;
     const cap = document.createElement('div');
-    cap.className = 'snow-cap ' + (el.classList.contains('card') ? 'thin' : el.classList.contains('market-banner') ? 'thick' : '');
+    cap.className = 'snow-cap ' + (el.classList.contains('card') ? 'thin' : (el.classList.contains('market-hero') || el.classList.contains('market-banner')) ? 'thick' : '');
     el.appendChild(cap);
   });
 }
@@ -476,7 +476,7 @@ function subscribeDealReports(){
 }
 
 /* ============================================================
-   НАВИГАЦИЯ
+   НАВИГАЦИЯ (как в референсе)
    ============================================================ */
 function enterApp(){
   document.getElementById('app')?.classList.add('active');
@@ -489,8 +489,8 @@ function renderNav(){
   const nav = document.getElementById('nav');
   if(!nav) return;
   const items = [
-    ['chats','💬 Чаты'],
-    ['market','🛒 Каталог'],
+    ['market','🏠 Главная'],
+    ['chats','💬 Чат'],
     ['publish','➕ Опубликовать'],
     ['purchases','📦 Мои покупки'],
     ['pay','💳 Оплата'],
@@ -541,20 +541,18 @@ function renderMarket(){
   const area = document.getElementById('mainArea');
   if(!area) return;
   area.innerHTML = `<div class="panel">
-    <div class="page-head"><h1>Каталог</h1><p>Ресурсы для Roblox Studio</p></div>
-    <div class="market-top">
-      <input id="marketSearch" placeholder="Поиск по товарам, авторам…" value="${escapeHtml(marketQuery)}" oninput="marketQuery=this.value;renderMarketGrid()">
-      <button class="btn small ghost" onclick="switchView('publish')">➕ Опубликовать</button>
+    <div class="market-hero">
+      <div>
+        <h2>Маркетплейс<br>ресурсов для Roblox</h2>
+        <p>Скрипты, модели, плагины и многое другое для твоих проектов.</p>
+        <div class="market-top" style="margin-top:14px">
+          <input id="marketSearch" placeholder="Найти ресурс…" value="${escapeHtml(marketQuery)}" oninput="marketQuery=this.value;renderMarketGrid()">
+          <button class="btn small" onclick="marketFilter='all';renderMarket()">🔍</button>
+        </div>
+      </div>
+      <div style="font-size:56px">🛒</div>
     </div>
     <div class="market-cats" id="marketCats"></div>
-    <div class="market-banner" style="background-image:${SHOP_AVATAR}">
-      <div>
-        <h2>Ресурсы для Roblox</h2>
-        <p>UI шаблоны, NPC системы, модули сохранения данных и полезные гайды.</p>
-        <button class="btn small" style="margin-top:10px" onclick="marketFilter='all';renderMarket()">Перейти к категориям →</button>
-      </div>
-      <div style="font-size:56px">❄️</div>
-    </div>
     <div class="section-title">Популярные товары</div>
     <div class="market-grid" id="marketGrid"></div>
     <div class="card" style="margin-top:18px"><h3>🛡 Проверенные продавцы</h3><p style="font-size:13px;color:#aab3c7">Все товары проходят модерацию и проверку на соответствие правилам.</p></div>
@@ -857,7 +855,7 @@ function renderChats(){
   const area = document.getElementById('mainArea'); if(!area) return;
   area.innerHTML = `<div class="chat-layout">
     <div class="chat-side">
-      <div class="chat-side-head"><h3>Сообщения</h3><input id="chatSearch" placeholder="Поиск по чатам…" value="${escapeHtml(chatSearch)}" oninput="chatSearch=this.value;renderChatsList()"></div>
+      <div class="chat-side-head"><h3>Чаты</h3><input id="chatSearch" placeholder="Поиск в чатах…" value="${escapeHtml(chatSearch)}" oninput="chatSearch=this.value;renderChatsList()"></div>
       <div class="chat-list" id="chatList"></div>
     </div>
     <div class="chat-main" id="chatMain"></div>
@@ -1018,7 +1016,7 @@ function toggleVoice(){
   }).catch(()=>toast('Нет доступа к микрофону'));
 }
 
-/* ЗАГЛУШКИ ЗВОНКОВ (чтобы не было ReferenceError) */
+/* ЗАГЛУШКИ ЗВОНКОВ */
 function startCall(type){
   toast('Звонки скоро появятся');
   const callModal = document.getElementById('callModal');
@@ -1150,19 +1148,33 @@ async function adminCancelDeal(reportId){
 function renderProfile(){
   const u = currentUser; if(!u) return;
   const area = document.getElementById('mainArea'); if(!area) return;
-  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Профиль</h1></div>
-    <div class="card"><div style="display:flex;gap:16px;align-items:center;margin-bottom:16px">
-      <div class="avatar" style="width:80px;height:80px;font-size:28px">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||u.login)[0].toUpperCase()}</div>
-      <div><h2>${escapeHtml(u.nickname||u.login)} ${u.verified?'<span class="verified">✔</span>':''}</h2><p style="color:#8b95aa;font-size:13px">@${u.login}</p>
-      <p>${u.admin?'<span class="tag gold">АДМИНИСТРАТОР</span>':''} ${u.licensed?'<span class="tag ok">ЛИЦЕНЗИЯ</span>':''}</p></div>
-    </div>
-    <div class="field"><label>Никнейм</label><input id="pNick" value="${escapeHtml(u.nickname||'')}"></div>
-    <div class="field"><label>О себе</label><textarea id="pBio" rows="3">${escapeHtml(u.bio||'')}</textarea></div>
-    <div class="grid2">
-      <div class="field"><label>Аватарка</label><input type="file" accept="image/*" onchange="uploadAvatar(this)"></div>
-      <div class="field"><label>Фон</label><input type="file" accept="image/*" onchange="uploadBg(this)"></div>
-    </div>
-    <button class="btn" onclick="saveProfile()">Сохранить</button></div></div>`;
+  const ordersCount = ordersCache.filter(o=>o.buyer===u.login).length;
+  const favCount = (u.favorites||[]).length;
+  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мой профиль</h1></div>
+    <div class="card">
+      <div style="display:flex;gap:16px;align-items:center;margin-bottom:16px">
+        <div class="avatar" style="width:80px;height:80px;font-size:28px">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||u.login)[0].toUpperCase()}</div>
+        <div>
+          <h2>${escapeHtml(u.nickname||u.login)} ${u.verified?'<span class="verified">✔</span>':''}</h2>
+          <p style="color:#8b95aa;font-size:13px">@${u.login}</p>
+          <p>${u.admin?'<span class="tag gold">АДМИНИСТРАТОР</span>':''} ${u.licensed?'<span class="tag ok">ЛИЦЕНЗИЯ</span>':''}</p>
+        </div>
+      </div>
+      <div style="display:flex;gap:18px;margin:10px 0 16px">
+        <div style="text-align:center"><div style="font-size:20px;font-weight:800;color:#fff">${ordersCount}</div><div style="font-size:11px;color:#8b95aa">Покупок</div></div>
+        <div style="text-align:center"><div style="font-size:20px;font-weight:800;color:#fff">${favCount}</div><div style="font-size:11px;color:#8b95aa">Избранное</div></div>
+        <div style="text-align:center"><div style="font-size:20px;font-weight:800;color:#fff">0</div><div style="font-size:11px;color:#8b95aa">Вопросов</div></div>
+      </div>
+      <div class="section-title">Настройки</div>
+      <div class="field"><label>Имя пользователя</label><input id="pNick" value="${escapeHtml(u.nickname||'')}"></div>
+      <div class="field"><label>О себе</label><textarea id="pBio" rows="3">${escapeHtml(u.bio||'')}</textarea></div>
+      <div class="field"><label>Email</label><input value="${u.email||'не указан'}" disabled></div>
+      <div class="grid2">
+        <div class="field"><label>Аватарка</label><input type="file" accept="image/*" onchange="uploadAvatar(this)"></div>
+        <div class="field"><label>Фон</label><input type="file" accept="image/*" onchange="uploadBg(this)"></div>
+      </div>
+      <button class="btn" onclick="saveProfile()">Сохранить</button>
+    </div></div>`;
   addSnowCaps();
 }
 function uploadAvatar(inp){
