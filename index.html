@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Script|Exsut</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ЗАГРУЗКА -->
+<div id="loader">
+  <div class="bg" id="loaderBg"></div>
+  <div class="vignette"></div>
+  <div id="eyeLayer"></div>
+  <div class="title"><h1>Script|Exsut</h1></div>
+  <div class="bar"><i id="loadBar"></i></div>
+  <div class="pct" id="loadPct">0%</div>
+</div>
+
+<!-- АВТОРИЗАЦИЯ -->
+<div class="screen" id="auth">
+  <div class="auth-box">
+    <h2 id="authTitle">Вход</h2>
+    <p class="sub">Script|Exsut — мрачный мессенджер</p>
+
+    <div id="loginForm">
+      <div class="field"><label>Логин</label><input id="loginLogin" placeholder="Ваш логин"></div>
+      <div class="field"><label>Пароль</label><input id="loginPass" type="password" placeholder="Пароль"></div>
+      <button class="btn" onclick="doLogin()">Войти</button>
+      <div class="auth-toggle"><span class="link" onclick="toggleAuth('reg')">Нет аккаунта? Регистрация</span></div>
+    </div>
+
+    <div id="regForm" class="hidden">
+      <div class="field"><label>Логин (нельзя изменить позже)</label><input id="regLogin" placeholder="например: shadow_77"></div>
+      <div class="field"><label>Пароль</label><input id="regPass" type="password"></div>
+      <div class="field"><label>Повторите пароль</label><input id="regPass2" type="password"></div>
+      <div class="field"><label>Страна и номер телефона (генерируется)</label>
+        <div class="phone-row">
+          <select id="regCountry"></select>
+          <input id="regPhone" readonly>
+        </div>
+      </div>
+      <div class="field">
+        <label>Анонимный номер +888 (введите пароль artemiliked)</label>
+        <div class="phone-row">
+          <input id="anonPass" type="password" placeholder="Пароль для +888">
+          <button class="btn small" onclick="unlockAnon()">Открыть</button>
+        </div>
+        <div id="anonPanel" class="hidden" style="margin-top:8px">
+          <div class="field"><label>Как оформить +888</label>
+            <select id="anonStyle">
+              <option value="+888 0000 0000">+888 0000 0000</option>
+              <option value="+888 0800 1488">+888 0800 1488</option>
+              <option value="+888 7777 7777">+888 7777 7777</option>
+            </select>
+          </div>
+          <button class="btn small gold" onclick="applyAnon()">Использовать анонимный номер</button>
+        </div>
+      </div>
+      <button class="btn" onclick="doRegister()">Создать аккаунт</button>
+      <div class="auth-toggle"><span class="link" onclick="toggleAuth('login')">Уже есть аккаунт? Войти</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ПРИЛОЖЕНИЕ -->
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">Script<span>|</span>Exsut</div>
+    <div class="search-wrap"><input id="globalSearch" placeholder="Поиск по логину игрока…" oninput="renderSearch()"></div>
+    <div class="nav" id="nav"></div>
+    <div class="chat-list" id="chatList"></div>
+  </aside>
+  <main class="main">
+    <div class="topbar" id="topbar" style="display:none">
+      <div class="who" id="topWho"></div>
+      <div class="actions">
+        <button class="icon-btn" title="Аудиозвонок" onclick="startCall('audio')">📞</button>
+        <button class="icon-btn" title="Видеозвонок" onclick="startCall('video')">🎥</button>
+      </div>
+    </div>
+    <div id="mainArea" style="display:flex;flex-direction:column;flex:1;min-height:0"></div>
+  </main>
+</div>
+
+<!-- МОДАЛКИ -->
+<div class="modal" id="callModal">
+  <div class="box">
+    <h3 id="callTitle">Звонок…</h3>
+    <video id="callVideo" autoplay playsinline muted></video>
+    <audio id="callAudio" autoplay></audio>
+    <div class="call-controls">
+      <button class="mute" onclick="toggleMute()">🔇</button>
+      <button class="hang" onclick="endCall()">✖</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="imgModal">
+  <div class="box" style="text-align:center">
+    <img id="imgModalSrc" style="max-width:100%;max-height:70vh;border-radius:10px">
+    <br><br><button class="btn ghost small" onclick="closeModal('imgModal')">Закрыть</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
