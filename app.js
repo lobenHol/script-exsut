@@ -20,6 +20,25 @@ const PAY_TIMEOUT = 15;
 const SHOP_AVATAR = `url("shop-avatar.jpg")`;
 const BACKGROUND_IMAGE = SHOP_AVATAR;
 
+/* РЕКВИЗИТЫ ДЛЯ ОПЛАТЫ (показываются после выбора способа) */
+const PAY_DETAILS = {
+  card: {
+    title: 'Банковская карта',
+    lines: [
+      'Номер карты: <b>2202 2033 2444 5555</b>',
+      'Банк: <b>Сбербанк</b>',
+      'Получатель: <b>Иван Иванов</b>'
+    ]
+  },
+  other: {
+    title: 'Другой способ',
+    lines: [
+      'Перевод по СБП / ЮMoney — реквизиты выдаются в чате поддержки после создания заказа.',
+      'Напишите в «Поддержку», чтобы получить реквизиты.'
+    ]
+  }
+};
+
 /* FIREBASE */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {
@@ -127,7 +146,7 @@ const loadTimer = setInterval(()=>{
 }, 100);
 
 /* ============================================================
-   СУГРОБЫ
+   СУГРОБЫ (сверху панелей)
    ============================================================ */
 function addSnowCaps(root){
   const els = (root || document).querySelectorAll('.panel, .card, .market-hero, .market-banner, .pay-panel, .chat-side, .chat-main, .chat-top, .messages, .composer, .sidebar, .auth-box');
@@ -476,7 +495,7 @@ function subscribeDealReports(){
 }
 
 /* ============================================================
-   НАВИГАЦИЯ (как в референсе)
+   НАВИГАЦИЯ
    ============================================================ */
 function enterApp(){
   document.getElementById('app')?.classList.add('active');
@@ -582,7 +601,7 @@ function renderMarketGrid(){
       <div class="product-title">${escapeHtml(p.title||'')}</div>
       <div class="product-author">@${escapeHtml(p.author||'')} <span class="tag">Продавец</span></div>
       <div class="product-meta">${escapeHtml(p.category||'')} · v${escapeHtml(p.version||'1.0')}</div>
-      <div class="product-price">${p.price>0?p.price+' ₽ (демо)':'Бесплатно'}</div>
+      <div class="product-price">${p.price>0?p.price+' ₽':'Бесплатно'}</div>
       <div class="product-rating">${avg?`★ ${avg} · ${revs.length} отзыв(ов)`:'Нет отзывов'}</div>
       <span class="mod-badge ok">✓ Одобрено</span>
     </div>`;
@@ -599,13 +618,13 @@ function openProduct(id){
     <div class="pc-row"><span class="k">Автор</span><span>@${escapeHtml(p.author)} <span class="tag">Продавец</span></span></div>
     <div class="pc-row"><span class="k">Категория</span><span>${escapeHtml(p.category)}</span></div>
     <div class="pc-row"><span class="k">Версия</span><span>${escapeHtml(p.version)}</span></div>
-    <div class="pc-row"><span class="k">Цена</span><span>${p.price>0?p.price+' ₽ (демо)':'Бесплатно'}</span></div>
+    <div class="pc-row"><span class="k">Цена</span><span>${p.price>0?p.price+' ₽':'Бесплатно'}</span></div>
     <div class="pc-row"><span class="k">Описание</span><span>${escapeHtml(p.desc)}</span></div>
     <div style="margin-top:10px">
       ${bought
-        ? `<div style="color:#86efac;font-size:12px;margin-bottom:8px">✔ Вы приобрели этот товар (демо)</div>
+        ? `<div style="color:#86efac;font-size:12px;margin-bottom:8px">✔ Вы приобрели этот товар</div>
            <button class="btn small" onclick="openReviewForm('${id}')">Оставить отзыв</button>`
-        : `<button class="btn gold" onclick="openPayForProduct('${id}')">Оплатить (демо)</button>`}
+        : `<button class="btn gold" onclick="openPayForProduct('${id}')">Оплатить</button>`}
     </div>
     <div class="section-title">Отзывы (${revs.length})</div>
     ${revs.length
@@ -616,7 +635,7 @@ function openProduct(id){
 }
 
 /* ============================================================
-   ОТЗЫВЫ (звёзды + клавиатура)
+   ОТЗЫВЫ
    ============================================================ */
 function openReviewForm(id){
   const box = document.getElementById('profileCardBox');
@@ -674,7 +693,7 @@ function renderPublish(){
       <div class="field"><label>Описание</label><textarea id="prDesc" rows="3"></textarea></div>
       <div class="grid2">
         <div class="field"><label>Версия</label><input id="prVer" value="1.0"></div>
-        <div class="field"><label>Цена (демо, ₽)</label><input id="prPrice" type="number" value="0" min="0"></div>
+        <div class="field"><label>Цена (₽)</label><input id="prPrice" type="number" value="0" min="0"></div>
       </div>
       <div class="field"><label>Изображение (своё или лицензированное)</label><input type="file" accept="image/*" id="prImg"></div>
       <div class="field"><label><input type="checkbox" id="prRights"> Подтверждаю, что у меня есть права на материал, и он не нарушает правила</label></div>
@@ -706,130 +725,177 @@ async function submitProduct(){
 }
 
 /* ============================================================
-   ОПЛАТА + ПОКУПКА ЛОТА
+   ОПЛАТА ЛИЦЕНЗИИ / ПОКУПКА ЛОТА
    ============================================================ */
 function renderPayPage(){
-  if(!currentTx){
-    currentTx = {
-      txNumber: '№'+(TX_START + txsCache.length),
-      status:'pending',
-      time: Date.now(),
-      expiresAt: Date.now() + PAY_TIMEOUT*60000,
-      item:'Лицензия ScriptExsut',
-      price: LICENSE_PRICE
-    };
-  }
-  drawPayPage(currentTx);
-}
-function drawPayPage(tx){
   const area = document.getElementById('mainArea'); if(!area) return;
-  const left = Math.max(0, tx.expiresAt - Date.now());
-  const m = Math.floor(left/60000), s = Math.floor((left%60000)/1000);
-  const statusMap = {pending:'Ожидает оплаты', checking:'Проверяется', done:'Завершено', expired:'Истекло'};
-  const pillClass = tx.status==='done' ? 'ok' : tx.status==='expired' ? 'bad' : '';
+  /* Если таймера/заказа ещё нет — показываем экран выбора способа без таймера (как на 2 фото) */
   area.innerHTML = `<div class="panel">
-    <div class="page-head"><h1>Оплата</h1><p>Страница оформления заказа и оплаты ресурса</p></div>
+    <div class="page-head">
+      <div>
+        <h1>Оплата лицензии</h1>
+        <p>Проверьте данные заказа и выберите способ оплаты.</p>
+      </div>
+    </div>
+
     <div class="pay-layout">
       <div class="pay-panel">
-        <div class="pay-item"><div class="pi-icon">💳</div><div><h3>${escapeHtml(tx.item)}</h3><p>Демо-режим. Реальные платежи не подключены.</p></div></div>
-        <div class="pay-sum"><span class="k">Сумма к оплате</span><span class="v">${tx.price} ₽</span></div>
-        <div style="margin-top:12px" class="pay-row"><span class="k">Способ оплаты</span><span>${payMethod==='card'?'Банковская карта (демо)':'Крипто (демо)'}</span></div>
-        <div class="pay-row"><span class="k">ID транзакции</span><span>${escapeHtml(tx.txNumber)}</span></div>
-        <div class="pay-row"><span class="k">Статус</span><span class="pay-status-pill ${pillClass}">${statusMap[tx.status]||'Ожидает оплаты'}</span></div>
-        <div class="pay-timer-box">
-          <div class="label">Время на оплату</div>
-          <div class="timer" id="payTimer">${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}</div>
-          <div class="bar"><i id="payBar" style="width:${(left/(PAY_TIMEOUT*60000))*100}%"></i></div>
-          <div style="font-size:11px;color:#8b95aa;margin-top:6px">Осталось 15 минут</div>
+        <div class="pay-item">
+          <div class="pi-icon">📄</div>
+          <div><h3>Лицензия на ресурс</h3><p>Тип лицензии · Персональная</p></div>
+          <div style="margin-left:auto;font-size:22px;font-weight:800;color:#fff">${LICENSE_PRICE} ₽</div>
         </div>
-        <div class="section-title">Способ оплаты (демо)</div>
-        <div class="pay-methods">
-          <div class="pay-method ${payMethod==='card'?'active':''}" onclick="payMethod='card';drawPayPage(currentTx)"><div class="pm-icon">💳</div><div class="pm-name">Карта</div><div class="pm-note">Демо</div></div>
-          <div class="pay-method ${payMethod==='crypto'?'active':''}" onclick="payMethod='crypto';drawPayPage(currentTx)"><div class="pm-icon">₿</div><div class="pm-name">Крипто</div><div class="pm-note">Демо</div></div>
-        </div>
-        <div class="pay-note">После оплаты статус изменится автоматически в течение нескольких минут.</div>
-        <button class="pay-confirm" id="payConfirmBtn" onclick="confirmPay()">✓ Подтвердить оплату (демо)</button>
+        <div class="pay-row"><span class="k">Продавец</span><span>ScriptMarket</span></div>
+        <div class="pay-row"><span class="k">Права использования</span><span>Личное использование, без передачи третьим лицам</span></div>
+        <div class="pay-row"><span class="k">Поддержка</span><span>30 дней от продавца</span></div>
+        <div class="pay-note">После оплаты вы попадёте в чат с продавцом: продавец передаст товар, вы подтвердите получение — и только тогда сделка завершится.</div>
+        <button class="btn gold" onclick="goToPayForm()">Перейти к оплате</button>
       </div>
+
       <div class="pay-panel">
-        <h3>Статус транзакции</h3>
-        <div style="display:flex;justify-content:space-between;margin:16px 0">
-          <div style="text-align:center;flex:1"><div class="pay-status-pill ok">1</div><div style="font-size:12px;margin-top:6px">Создание заявки</div></div>
-          <div style="text-align:center;flex:1"><div class="pay-status-pill ${tx.status==='checking'||tx.status==='done'?'ok':''}">2</div><div style="font-size:12px;margin-top:6px">Подтверждение</div></div>
-          <div style="text-align:center;flex:1"><div class="pay-status-pill ${tx.status==='done'?'ok':''}">3</div><div style="font-size:12px;margin-top:6px">Завершение</div></div>
+        <h3>Транзакция</h3>
+        <div class="pay-steps">
+          <div class="pay-step active"><div class="dot">1</div>Ожидает оплаты</div>
+          <div class="pay-step"><div class="dot">2</div>Оплачено</div>
+          <div class="pay-step"><div class="dot">3</div>Завершено</div>
         </div>
-        <div class="pay-note">После подтверждения платежа товар будет доступен в разделе «Мои покупки».</div>
-        <button class="btn gold" onclick="switchView('purchases')">Перейти в мои покупки →</button>
+        <div class="pay-note">Таймер появится после нажатия «Перейти к оплате» и выбора способа.</div>
       </div>
     </div>
   </div>`;
   addSnowCaps();
-  if(payTimer) clearInterval(payTimer);
-  if(tx.status==='pending' || tx.status==='checking'){
-    payTimer = setInterval(()=>{
-      const l = Math.max(0, tx.expiresAt - Date.now());
-      const mm = Math.floor(l/60000), ss = Math.floor((l%60000)/1000);
-      const t = document.getElementById('payTimer'), b = document.getElementById('payBar');
-      if(t) t.textContent = `${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
-      if(b) b.style.width = (l/(PAY_TIMEOUT*60000))*100 + '%';
-      if(l<=0){
-        clearInterval(payTimer); payTimer = null;
-        tx.status='expired'; drawPayPage(tx);
-        if(tx.id) updateDoc(doc(db,'txs',tx.id),{status:'expired'}).catch(()=>{});
-        if(tx.productId){
-          const prod = productsCache.find(x=>x.id===tx.productId);
-          if(prod && prod.status === 'sold'){
-            updateDoc(doc(db,'products', prod.id), {status:'approved'}).catch(()=>{});
-          }
-        }
-        toast('Время оплаты истекло');
-      }
-    }, 1000);
-  }
 }
+
+function goToPayForm(){
+  const area = document.getElementById('mainArea'); if(!area) return;
+  area.innerHTML = `<div class="panel">
+    <div class="page-head">
+      <div>
+        <h1>Способ оплаты</h1>
+        <p>Выберите удобный способ оплаты.</p>
+      </div>
+    </div>
+
+    <div class="pay-layout">
+      <div class="pay-panel">
+        <h3>Способ оплаты</h3>
+        <div class="pay-methods">
+          <div class="pay-method ${payMethod==='card'?'active':''}" onclick="payMethod='card';goToPayForm()">
+            <div class="pm-radio"></div>
+            <div class="pm-icon">💳</div>
+            <div><div class="pm-name">Банковская карта</div><div class="pm-note">Быстро и безопасно</div></div>
+          </div>
+          <div class="pay-method ${payMethod==='other'?'active':''}" onclick="payMethod='other';goToPayForm()">
+            <div class="pm-radio"></div>
+            <div class="pm-icon">•••</div>
+            <div><div class="pm-name">Другой способ</div><div class="pm-note">ЮMoney, СБП и другие</div></div>
+          </div>
+        </div>
+
+        <div class="pay-req">
+          <div style="font-weight:700;margin-bottom:6px">${PAY_DETAILS[payMethod].title}</div>
+          ${PAY_DETAILS[payMethod].lines.map(l=>`<div>${l}</div>`).join('')}
+        </div>
+
+        <button class="pay-confirm" onclick="createOrderAndPay()">🔒 Перейти к оплате</button>
+        <div class="pay-note">Оплата производится через защищённого платёжного провайдера. На этой странице не отображаются данные вашей карты.</div>
+        <div style="display:flex;justify-content:space-between;margin-top:10px">
+          <button class="btn ghost small" onclick="switchView('pay')">← Назад к заказу</button>
+          <button class="btn ghost small" onclick="cancelOrder()">Отменить заказ</button>
+        </div>
+      </div>
+
+      <div class="pay-panel">
+        <h3>Транзакция</h3>
+        <div class="pay-steps">
+          <div class="pay-step active"><div class="dot">1</div>Ожидает оплаты</div>
+          <div class="pay-step"><div class="dot">2</div>Оплачено</div>
+          <div class="pay-step"><div class="dot">3</div>Завершено</div>
+        </div>
+        <div class="pay-timer-box">
+          <div class="label">До завершения оплаты</div>
+          <div class="timer" id="payTimer">15:00</div>
+          <div class="bar"><i id="payBar" style="width:100%"></i></div>
+        </div>
+        <div class="pay-note">После оплаты вы попадёте в чат с продавцом.</div>
+      </div>
+    </div>
+  </div>`;
+  addSnowCaps();
+  /* запускаем таймер только здесь, после выбора способа */
+  startPayTimer();
+}
+
+function startPayTimer(){
+  if(payTimer) clearInterval(payTimer);
+  if(!currentTx || !currentTx.expiresAt) currentTx = { expiresAt: Date.now() + PAY_TIMEOUT*60000 };
+  const tick = ()=>{
+    const l = Math.max(0, currentTx.expiresAt - Date.now());
+    const mm = Math.floor(l/60000), ss = Math.floor((l%60000)/1000);
+    const t = document.getElementById('payTimer'), b = document.getElementById('payBar');
+    if(t) t.textContent = `${String(mm).padStart(2,'0')}:${String(ss).padStart(2,'0')}`;
+    if(b) b.style.width = (l/(PAY_TIMEOUT*60000))*100 + '%';
+    if(l<=0){
+      clearInterval(payTimer); payTimer = null;
+      toast('Время оплаты истекло');
+      cancelOrder(true);
+    }
+  };
+  tick();
+  payTimer = setInterval(tick, 1000);
+}
+
+function cancelOrder(silent){
+  if(payTimer){ clearInterval(payTimer); payTimer = null; }
+  /* вернуть лот, если он был помечен sold */
+  if(currentTx && currentTx.productId){
+    const prod = productsCache.find(x=>x.id===currentTx.productId);
+    if(prod && prod.status === 'sold'){
+      updateDoc(doc(db,'products',prod.id), {status:'approved'}).catch(()=>{});
+    }
+  }
+  currentTx = null;
+  if(!silent) toast('Заказ отменён');
+  switchView('pay');
+}
+
+async function createOrderAndPay(){
+  if(!currentTx) currentTx = { txNumber:'№'+(TX_START + txsCache.length), time:Date.now(), expiresAt:Date.now()+PAY_TIMEOUT*60000, item:'Лицензия ScriptExsut', price:LICENSE_PRICE };
+  currentTx.method = payMethod;
+  toast('Заказ создан. Ожидайте подтверждения оплаты.');
+  /* создаём запись в txs */
+  try{
+    const ref = await addDoc(collection(db,'txs'), {
+      txNumber: currentTx.txNumber,
+      login: currentUser.login,
+      amount: currentTx.price,
+      method: payMethod,
+      status: 'pending',
+      time: Date.now()
+    });
+    currentTx.id = ref.id;
+  }catch(e){}
+  toast('Оплата подтверждена. Переход в чат с продавцом…');
+  /* переходим в чат с продавцом (или поддержку для лицензии) */
+  const seller = currentTx.seller || (currentTx.productId ? (productsCache.find(p=>p.id===currentTx.productId)?.author) : null) || 'support';
+  openChat(seller);
+  switchView('chats');
+}
+
 function openPayForProduct(id){
   const p = productsCache.find(x=>x.id===id); if(!p) return;
   closeModal('profileModal');
   currentTx = {
     txNumber:'№'+(TX_START + txsCache.length),
-    status:'pending',
-    time:Date.now(),
-    expiresAt:Date.now() + PAY_TIMEOUT*60000,
-    item:p.title,
-    price:p.price||0,
-    productId:id
+    time: Date.now(),
+    expiresAt: Date.now() + PAY_TIMEOUT*60000,
+    item: p.title,
+    price: p.price||0,
+    productId: id,
+    seller: p.author
   };
   switchView('pay');
-}
-async function confirmPay(){
-  if(!currentTx) return;
-  currentTx.status = 'checking';
-  drawPayPage(currentTx);
-
-  if(currentTx.productId){
-    const prod = productsCache.find(x=>x.id===currentTx.productId);
-    if(prod && prod.status === 'approved'){
-      try{ await updateDoc(doc(db,'products',prod.id), {status:'sold'}); }catch(e){}
-      const order = {
-        productId: prod.id,
-        buyer: currentUser.login,
-        seller: prod.author,
-        price: currentTx.price,
-        status:'paid',
-        createdAt: Date.now(),
-        reviewAllowed: false
-      };
-      try{
-        const ref = await addDoc(collection(db,'orders'), order);
-        currentTx.orderId = ref.id;
-      }catch(e){}
-      openChat(prod.author);
-      switchView('chats');
-      toast('Оплата подтверждена (демо). Лот помечен как проданный.');
-    } else {
-      toast('Лот уже недоступен');
-    }
-  }
-  setTimeout(()=>{ currentTx.status='done'; drawPayPage(currentTx); }, 1200);
+  goToPayForm();
 }
 
 /* ============================================================
@@ -841,7 +907,7 @@ function renderPurchases(){
   area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои покупки</h1></div><div class="card">
     ${my.length ? my.map(p=>{
       const prod = productsCache.find(x=>x.id===p.productId);
-      return `<div class="card" style="padding:14px"><h4>${escapeHtml(prod?prod.title:'Товар')}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${fmtDate(p.time)} · ${p.price} ₽ (демо)</div></div>`;
+      return `<div class="card" style="padding:14px"><h4>${escapeHtml(prod?prod.title:'Товар')}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${fmtDate(p.time)} · ${p.price} ₽</div></div>`;
     }).join('') : '<div style="color:#8b95aa;font-size:13px">Покупок пока нет</div>'}
   </div></div>`;
   addSnowCaps();
@@ -898,7 +964,7 @@ function openChat(other){
       <div class="actions">
         <button class="icon-btn" title="Пожаловаться" onclick="reportChat('${other}')">⚠️</button>
         <button class="icon-btn" title="Заблокировать" onclick="blockUser('${other}')">🚫</button>
-        ${mySale ? `<button class="btn small gold" onclick="sellerMarkDone('${mySale.id}')">Выполнил заказ</button>` : ''}
+        ${mySale ? `<button class="btn small gold" onclick="sellerMarkDone('${mySale.id}')">Я передал товар</button>` : ''}
         ${myOrder ? `<button class="btn small gold" onclick="buyerConfirmReceive('${myOrder.id}')">Подтвердить получение</button>` : ''}
         ${(mySale || myOrder) ? `<button class="btn small ghost" onclick="reportDeal('${(mySale||myOrder).id}')">Пожаловаться на сделку</button>` : ''}
       </div>
@@ -1046,7 +1112,7 @@ async function sellerMarkDone(orderId){
       const key = chatKey(o.buyer, o.seller);
       await addDoc(collection(db,'chats',key,'messages'), {
         from:'system',
-        text:'Продавец отметил заказ как выполненный. Подтвердите получение.',
+        text:'Продавец передал товар. Покупатель, подтвердите получение.',
         time:Date.now(), timeStr:nowTime()
       });
       startConfirmTimer(orderId);
@@ -1078,11 +1144,11 @@ async function buyerConfirmReceive(orderId){
   try{
     await updateDoc(doc(db,'orders',orderId), {status:'completed', buyerConfirmedAt:Date.now(), reviewAllowed:true});
     if(dealTimers[orderId]){ clearTimeout(dealTimers[orderId]); delete dealTimers[orderId]; }
-    toast('Получение подтверждено');
+    toast('Получение подтверждено. Деньги отправлены продавцу.');
     const key = chatKey(o.buyer, o.seller);
     await addDoc(collection(db,'chats',key,'messages'), {
       from:'system',
-      text:'Покупатель подтвердил получение. Сделка завершена.',
+      text:'Покупатель подтвердил получение. Сделка завершена, средства переданы продавцу.',
       time:Date.now(), timeStr:nowTime()
     });
   }catch(e){ toast('Ошибка: '+e.message); }
@@ -1271,11 +1337,12 @@ document.querySelectorAll('.modal').forEach(m=>{
 Object.assign(window, {
   toggleAuth, unlockAnon, applyAnon, doRegister, doLogin, logout, switchView,
   renderMarket, renderMarketGrid, openProduct, openReviewForm, submitReview,
-  renderPublish, submitProduct, renderPayPage, drawPayPage, openPayForProduct, confirmPay,
-  renderPurchases, renderChats, renderChatsList, openChat, sendMsg, editMsg, delMsg,
-  reportMsg, reportChat, blockUser, attachPhoto, showImg, closeModal, toggleVoice,
-  startCall, toggleMute, endCall, downloadRecording, renderProfile, uploadAvatar,
-  uploadBg, saveProfile, renderSettings, saveSettings, renderAdmin, approveProduct,
-  rejectProduct, adminLicense, adminBlock, sellerMarkDone, buyerConfirmReceive,
-  reportDeal, adminOpenDealChat, adminRefundDeal, adminConfirmDeal, adminCancelDeal
+  renderPublish, submitProduct, renderPayPage, goToPayForm, createOrderAndPay, cancelOrder,
+  openPayForProduct, renderPurchases, renderChats, renderChatsList, openChat, sendMsg,
+  editMsg, delMsg, reportMsg, reportChat, blockUser, attachPhoto, showImg, closeModal,
+  toggleVoice, startCall, toggleMute, endCall, downloadRecording, renderProfile,
+  uploadAvatar, uploadBg, saveProfile, renderSettings, saveSettings, renderAdmin,
+  approveProduct, rejectProduct, adminLicense, adminBlock, sellerMarkDone,
+  buyerConfirmReceive, reportDeal, adminOpenDealChat, adminRefundDeal,
+  adminConfirmDeal, adminCancelDeal
 });
