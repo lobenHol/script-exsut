@@ -14,7 +14,9 @@ const firebaseConfig = {
 const ADMIN_LOGIN = 'miki';
 const ADMIN_PASS  = 'artemiliked';
 const ANON_PASS   = 'artemiliked';
-const LICENSE_PRICE = 150;
+const LICENSE_PRICE = 320;
+const TX_START_NUMBER = 1200;
+const PAY_TIMEOUT_MIN = 15;
 const CARD_NUMBER = '2202 2033 2444 5555';
 const CARD_BANK = 'Сбербанк';
 const CARD_NAME = 'Иван Иванов';
@@ -43,10 +45,20 @@ let unsubMessages = null;
 let unsubUsers = null;
 let unsubScripts = null;
 let unsubTxs = null;
-let callState = { active:false, type:null, stream:null };
+let unsubReports = null;
+let unsubAccountReports = null;
+let unsubModLogs = null;
+let unsubCalls = null;
+let callState = { active:false, type:null, stream:null, recorder:null, chunks:[] };
+let callsCache = [];
+let reportsCache = [];
+let accountReportsCache = [];
+let modLogsCache = [];
 let searchResults = [];
 let scriptsCache = [];
 let txsCache = [];
+let payTimer = null;
+let currentTx = null;
 
 /* ЗВУК */
 const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -77,6 +89,11 @@ function escapeHtml(s){
 function nowTime(){
   const d = new Date();
   return d.getHours().toString().padStart(2,'0')+':'+d.getMinutes().toString().padStart(2,'0');
+}
+function fmtDate(ts){
+  if(!ts) return '—';
+  const d = new Date(ts);
+  return d.toLocaleDateString('ru-RU') + ' ' + d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
 }
 
 /* ЗАГРУЗКА */
@@ -174,34 +191,36 @@ function applyAnon(){
   toast('Анонимный номер выбран');
 }
 
-/* ГАРАНТИРОВАННЫЙ ВХОД АДМИНА */
+/* ВХОД АДМИНА НАПРЯМУЮ */
 async function adminDirectLogin(){
   const adminRef = doc(db,'users',ADMIN_LOGIN);
   let data;
   try{
     const snap = await getDoc(adminRef);
-    if(snap.exists()){
-      data = snap.data();
-    } else {
+    if(snap.exists()) data = snap.data();
+    else {
       await setDoc(adminRef, {
         login: ADMIN_LOGIN, nickname:'miki',
         phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
         avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
         verified:true, licensed:true, blocked:false,
         canCall:true, canWrite:true, admin:true,
-        inbox:[], createdAt: Date.now()
+        inbox:[], showPhone:true, avatarHistory:[],
+        accountReports:0, blockReason:'', blockUntil:0, blockedBy:'', appealText:'',
+        createdAt: Date.now()
       });
       data = (await getDoc(adminRef)).data();
     }
   }catch(err){
-    // Если Firestore недоступен — входим с локальными данными админа
     data = {
       login: ADMIN_LOGIN, nickname:'miki',
       phone:'+1 000 111', numbers:['+1 000 111','+888 0800 1488'],
       avatar:'', bg:'', bio:'Корпорация Exsut', stories:[], friends:[],
       verified:true, licensed:true, blocked:false,
       canCall:true, canWrite:true, admin:true,
-      inbox:[], createdAt: Date.now()
+      inbox:[], showPhone:true, avatarHistory:[],
+      accountReports:0, blockReason:'', blockUntil:0, blockedBy:'', appealText:'',
+      createdAt: Date.now()
     };
   }
   currentUser = {login: ADMIN_LOGIN, ...data};
@@ -210,6 +229,10 @@ async function adminDirectLogin(){
   subscribeUsers();
   subscribeScripts();
   subscribeTxs();
+  subscribeReports();
+  subscribeAccountReports();
+  subscribeModLogs();
+  subscribeCalls();
   toast('Вход выполнен как администратор');
 }
 
@@ -231,7 +254,8 @@ async function doRegister(){
       avatar:'', bg:'', bio:'', stories:[], friends:[],
       verified:false, licensed:false, blocked:false,
       canCall:true, canWrite:true, admin:false,
-      numbers:[], inbox:[],
+      numbers:[], inbox:[], showPhone:true, avatarHistory:[],
+      accountReports:0, blockReason:'', blockUntil:0, blockedBy:'', appealText:'',
       createdAt: Date.now()
     });
     await signOut(auth);
@@ -248,7 +272,6 @@ async function doLogin(){
   const pass = document.getElementById('loginPass').value;
   if(!login || !pass){ toast('Введите логин и пароль'); return; }
 
-  // Админ — напрямую, без Firebase Auth
   if(login === ADMIN_LOGIN && pass === ADMIN_PASS){
     await adminDirectLogin();
     return;
@@ -260,7 +283,22 @@ async function doLogin(){
     toast('Неверный логин или пароль');
   }
 }
-function logout(){ signOut(auth); }
+function logout(){
+  try{ signOut(auth); }catch(e){}
+  currentUser = null;
+  if(unsubUsers) unsubUsers();
+  if(unsubScripts) unsubScripts();
+  if(unsubTxs) unsubTxs();
+  if(unsubReports) unsubReports();
+  if(unsubAccountReports) unsubAccountReports();
+  if(unsubModLogs) unsubModLogs();
+  if(unsubCalls) unsubCalls();
+  if(unsubMessages){ unsubMessages(); unsubMessages = null; }
+  if(payTimer){ clearInterval(payTimer); payTimer = null; }
+  document.getElementById('app').classList.remove('active');
+  document.getElementById('auth').classList.add('active');
+  toggleAuth('login');
+}
 
 /* СОСТОЯНИЕ АВТОРИЗАЦИИ */
 onAuthStateChanged(auth, async (fbUser)=>{
@@ -271,13 +309,22 @@ onAuthStateChanged(auth, async (fbUser)=>{
       const snap = await getDoc(doc(db,'users',login));
       if(!snap.exists()){ toast('Профиль не найден'); signOut(auth); return; }
       const data = snap.data();
-      if(data.blocked){ toast('Аккаунт заблокирован'); signOut(auth); return; }
+      if(data.blocked || (data.blockUntil && data.blockUntil > Date.now())){
+        const until = data.blockUntil ? fmtDate(data.blockUntil) : 'навсегда';
+        toast(`Аккаунт заблокирован до ${until}. Причина: ${data.blockReason||'не указана'}. Обжалование: напишите в поддержку.`);
+        signOut(auth);
+        return;
+      }
       currentUser = {login, ...data};
       document.getElementById('auth').classList.remove('active');
       enterApp();
       subscribeUsers();
       subscribeScripts();
       subscribeTxs();
+      subscribeReports();
+      subscribeAccountReports();
+      subscribeModLogs();
+      subscribeCalls();
     }catch(err){
       toast('Ошибка доступа: ' + err.message);
     }
@@ -312,7 +359,39 @@ function subscribeTxs(){
     txsCache = [];
     snap.forEach(d=>txsCache.push({id:d.id, ...d.data()}));
     if(document.getElementById('mainArea').innerHTML.includes('Транзакции игроков')) renderAdmin();
+    if(document.getElementById('mainArea').innerHTML.includes('Списания')) renderProfile();
   }, err=>{ console.warn('txs:', err.message); });
+}
+function subscribeReports(){
+  if(unsubReports) unsubReports();
+  unsubReports = onSnapshot(collection(db,'reports'), snap=>{
+    reportsCache = [];
+    snap.forEach(d=>reportsCache.push({id:d.id, ...d.data()}));
+    if(document.getElementById('mainArea').innerHTML.includes('Жалобы на сообщения')) renderAdmin();
+  }, err=>{ console.warn('reports:', err.message); });
+}
+function subscribeAccountReports(){
+  if(unsubAccountReports) unsubAccountReports();
+  unsubAccountReports = onSnapshot(collection(db,'accountReports'), snap=>{
+    accountReportsCache = [];
+    snap.forEach(d=>accountReportsCache.push({id:d.id, ...d.data()}));
+    if(document.getElementById('mainArea').innerHTML.includes('Жалобы на аккаунты')) renderAdmin();
+  }, err=>{ console.warn('accountReports:', err.message); });
+}
+function subscribeModLogs(){
+  if(unsubModLogs) unsubModLogs();
+  unsubModLogs = onSnapshot(collection(db,'modLogs'), snap=>{
+    modLogsCache = [];
+    snap.forEach(d=>modLogsCache.push({id:d.id, ...d.data()}));
+  }, err=>{ console.warn('modLogs:', err.message); });
+}
+function subscribeCalls(){
+  if(unsubCalls) unsubCalls();
+  unsubCalls = onSnapshot(collection(db,'calls'), snap=>{
+    callsCache = [];
+    snap.forEach(d=>callsCache.push({id:d.id, ...d.data()}));
+    if(document.getElementById('mainArea').innerHTML.includes('Звонки (')) renderAdmin();
+  }, err=>{ console.warn('calls:', err.message); });
 }
 
 /* ВХОД В ПРИЛОЖЕНИЕ */
@@ -354,6 +433,16 @@ function renderSearch(){
   searchResults = q ? Object.keys(usersCache).filter(l=>l.includes(q) && l!==currentUser.login) : [];
   renderChatList();
 }
+function avatarHtml(u){
+  if(u && u.blocked){
+    return `<div class="avatar blocked" onclick="event.stopPropagation();openProfileCard('${u.login}')">
+      <img src="data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='#1a0a0a'/><path d='M8 48 Q32 38 56 48 L56 60 L8 60 Z' fill='#2a1a10'/><rect x='22' y='18' width='20' height='26' rx='4' fill='#6b6b6b'/><rect x='26' y='22' width='12' height='4' fill='#3a3a3a'/><path d='M30 18 L30 10 L34 10 L34 18' fill='#4a4a4a'/><path d='M16 52 Q32 46 48 52' stroke='#8b0000' stroke-width='2' fill='none'/></svg>`)}">
+    </div>`;
+  }
+  if(u && u.avatar) return `<div class="avatar" onclick="event.stopPropagation();openProfileCard('${u.login}')"><img src="${u.avatar}"></div>`;
+  const ch = (u && (u.nickname||u.login) || '?')[0].toUpperCase();
+  return `<div class="avatar" onclick="event.stopPropagation();openProfileCard('${u?u.login:''}')">${ch}</div>`;
+}
 function renderChatList(){
   const list = document.getElementById('chatList');
   if(!list) return;
@@ -371,9 +460,9 @@ function renderChatList(){
     searchResults.forEach(l=>{
       const u = usersCache[l];
       html += `<div class="chat-item" onclick="openChat('${l}')">
-        <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||l)[0].toUpperCase()}</div>
+        ${avatarHtml(u)}
         <div class="chat-meta">
-          <div class="chat-name">${escapeHtml(u.nickname||l)} ${u.verified?'<span class="verified">✔</span>':''}</div>
+          <div class="chat-name" onclick="event.stopPropagation();openProfileCard('${l}')">${escapeHtml(u.nickname||l)} ${u.verified?'<span class="verified">✔</span>':''}</div>
           <div class="chat-prev">@${l}</div>
         </div>
         <button class="btn small" onclick="event.stopPropagation();addFriend('${l}')">+</button>
@@ -384,9 +473,9 @@ function renderChatList(){
   (currentUser.friends||[]).forEach(other=>{
     const u = usersCache[other]; if(!u) return;
     html += `<div class="chat-item ${activeChat===other?'active':''}" onclick="openChat('${other}')">
-      <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||other)[0].toUpperCase()}</div>
+      ${avatarHtml(u)}
       <div class="chat-meta">
-        <div class="chat-name">${escapeHtml(u.nickname||other)} ${u.verified?'<span class="verified">✔</span>':''}</div>
+        <div class="chat-name" onclick="event.stopPropagation();openProfileCard('${other}')">${escapeHtml(u.nickname||other)} ${u.verified?'<span class="verified">✔</span>':''}</div>
         <div class="chat-prev">@${other}</div>
       </div>
     </div>`;
@@ -407,15 +496,18 @@ function openChat(other){
   renderChatList();
   document.getElementById('topbar').style.display='flex';
 
-  let title, sub;
+  let title, sub, uid=null;
   if(other==='support'){ title = 'Поддержка'; sub = 'Администрация Script|Exsut'; }
   else {
     const u = usersCache[other];
     if(!u){ toast('Игрок не найден'); return; }
     title = (u.nickname||other) + (u.verified?' ✔':'');
     sub = '@'+other;
+    uid = other;
   }
-  document.getElementById('topWho').innerHTML = `${escapeHtml(title)} <span style="color:#8a7d80;font-size:12px">${escapeHtml(sub)}</span>`;
+  document.getElementById('topWho').innerHTML =
+    `<span style="cursor:pointer" onclick="${uid?`openProfileCard('${uid}')`:''}">${escapeHtml(title)}</span>
+     <span style="color:#8a7d80;font-size:12px">${escapeHtml(sub)}</span>`;
 
   const area = document.getElementById('mainArea');
   area.innerHTML = `
@@ -448,7 +540,9 @@ function renderMsg(m){
   const tools = mine ? `<div class="tools">
       <button onclick="editMsg('${m.id}')">✎</button>
       <button onclick="delMsg('${m.id}')">🗑</button>
-    </div>` : '';
+    </div>` : `<div class="tools">
+      <button onclick="reportMsg('${m.id}','${escapeHtml(m.from)}','${escapeHtml(m.text||'')}')">⚠️</button>
+    </div>`;
   return `<div class="msg ${mine?'mine':'other'}">
     ${tools}
     ${media}
@@ -491,6 +585,46 @@ async function delMsg(msgId){
   const key = activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat);
   const msgsRef = collection(db,'chats',key,'messages');
   try{ await deleteDoc(doc(msgsRef,msgId)); }catch(e){}
+}
+async function reportMsg(msgId, from, text){
+  const reason = prompt('Причина жалобы:\n1 — спам\n2 — оскорбление\n3 — мошенничество\n4 — другое');
+  if(!reason) return;
+  const reasonMap = {'1':'спам','2':'оскорбление','3':'мошенничество','4':'другое'};
+  const reasonText = reasonMap[reason.trim()] || 'другое';
+  try{
+    await addDoc(collection(db,'reports'), {
+      msgId, from, text,
+      reason: reasonText,
+      reporter: currentUser.login,
+      chatKey: activeChat==='support' ? 'support__'+currentUser.login : chatKey(activeChat),
+      time: Date.now(),
+      status: 'pending'
+    });
+    toast('Жалоба отправлена');
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function reportAccount(login){
+  if(!login || login === currentUser.login) return;
+  const reasonText = prompt('Причина жалобы на аккаунт @'+login+':\n1 — спам\n2 — оскорбления\n3 — мошенничество\n4 — другое');
+  if(!reasonText) return;
+  const map = {'1':'спам','2':'оскорбления','3':'мошенничество','4':'другое'};
+  const reason = map[reasonText.trim()] || 'другое';
+  try{
+    await addDoc(collection(db,'accountReports'), {
+      target: login,
+      reporter: currentUser.login,
+      reason,
+      time: Date.now(),
+      status: 'pending',
+      moderator: ''
+    });
+    // инкремент счётчика в профиле
+    if(usersCache[login]){
+      const cnt = (usersCache[login].accountReports||0) + 1;
+      await updateDoc(doc(db,'users',login), {accountReports: cnt}).catch(()=>{});
+    }
+    toast('Жалоба на аккаунт отправлена');
+  }catch(e){ toast('Ошибка: '+e.message); }
 }
 function attachPhoto(){
   const inp = document.createElement('input');
@@ -550,7 +684,7 @@ function toggleVoice(){
   }).catch(()=>toast('Нет доступа к микрофону'));
 }
 
-/* ЗВОНКИ */
+/* ЗВОНКИ С ЗАПИСЬЮ */
 function startCall(type){
   if(activeChat==='support' && !currentUser.admin){ toast('В поддержку звонки недоступны'); return; }
   if(activeChat!=='support'){
@@ -567,6 +701,29 @@ function startCall(type){
     navigator.mediaDevices.getUserMedia({video:type==='video', audio:true}).then(stream=>{
       callState.stream = stream;
       document.getElementById('callVideo').srcObject = stream;
+
+      callState.chunks = [];
+      callState.recorder = new MediaRecorder(stream, {mimeType:'video/webm'});
+      callState.recorder.ondataavailable = e=>{ if(e.data.size>0) callState.chunks.push(e.data); };
+      callState.recorder.onstop = async ()=>{
+        const blob = new Blob(callState.chunks, {type:'video/webm'});
+        const reader = new FileReader();
+        reader.onload = async ()=>{
+          try{
+            await addDoc(collection(db,'calls'), {
+              from: currentUser.login,
+              to: activeChat,
+              type: type,
+              time: Date.now(),
+              recording: reader.result,
+              status:'finished'
+            });
+            toast('Запись звонка сохранена');
+          }catch(e){ toast('Ошибка сохранения записи: '+e.message); }
+        };
+        reader.readAsDataURL(blob);
+      };
+      callState.recorder.start();
     }).catch(()=>{});
   }
 }
@@ -577,9 +734,53 @@ function toggleMute(){
   }
 }
 function endCall(){
+  if(callState.recorder && callState.recorder.state==='recording'){
+    callState.recorder.stop();
+  }
   if(callState.stream) callState.stream.getTracks().forEach(t=>t.stop());
-  callState = {active:false,type:null,stream:null};
+  callState = {active:false,type:null,stream:null,recorder:null,chunks:[]};
   document.getElementById('callModal').classList.remove('active');
+}
+function downloadRecording(callId){
+  const c = callsCache.find(x=>x.id===callId);
+  if(!c || !c.recording) return;
+  const a = document.createElement('a');
+  a.href = c.recording;
+  a.download = `call_${c.from}_${c.to}_${c.time}.webm`;
+  a.click();
+  toast('Запись скачивается');
+}
+
+/* КАРТОЧКА ПРОФИЛЯ */
+function openProfileCard(login){
+  if(!login) return;
+  const u = usersCache[login];
+  if(!u) return;
+  const isOwner = currentUser.login === login;
+  const isAdmin = currentUser.admin;
+  const canSeePhone = isOwner || isAdmin;
+  const hist = (u.avatarHistory||[]).slice(-5).reverse();
+
+  const box = document.getElementById('profileCardBox');
+  box.innerHTML = `
+    <div class="pc-avatar">${u.blocked ? `<img src="data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='#1a0a0a'/><path d='M8 48 Q32 38 56 48 L56 60 L8 60 Z' fill='#2a1a10'/><rect x='22' y='18' width='20' height='26' rx='4' fill='#6b6b6b'/><rect x='26' y='22' width='12' height='4' fill='#3a3a3a'/><path d='M16 52 Q32 46 48 52' stroke='#8b0000' stroke-width='2' fill='none'/></svg>`)}">` : (u.avatar ? `<img src="${u.avatar}">` : (u.nickname||login)[0].toUpperCase())}</div>
+    <h3>${escapeHtml(u.nickname||login)} ${u.verified?'<span class="verified">✔</span>':''}</h3>
+    <div class="pc-login">@${escapeHtml(login)}</div>
+    <div class="pc-row"><span class="k">Статус</span><span>${u.blocked?'<span class="tag bad">ЗАБЛОКИРОВАН</span>':'<span class="tag ok">АКТИВЕН</span>'}</span></div>
+    <div class="pc-row"><span class="k">Верификация</span><span>${u.verified?'<span class="tag gold">✔ Подтверждён</span>':'<span class="tag">Нет</span>'}</span></div>
+    <div class="pc-row"><span class="k">Лицензия</span><span>${u.licensed?'<span class="tag ok">Есть</span>':'<span class="tag">Нет</span>'}</span></div>
+    ${canSeePhone ? `<div class="pc-row"><span class="k">Телефон</span><span>${escapeHtml(u.phone||'—')}</span></div>` : `<div class="pc-row"><span class="k">Телефон</span><span style="color:#8a7d80">Скрыт</span></div>`}
+    ${u.bio ? `<div class="pc-row"><span class="k">О себе</span><span>${escapeHtml(u.bio)}</span></div>` : ''}
+    ${u.blocked ? `<div class="pc-row"><span class="k">Блокировка до</span><span>${u.blockUntil?fmtDate(u.blockUntil):'навсегда'}</span></div>
+      <div class="pc-row"><span class="k">Причина</span><span>${escapeHtml(u.blockReason||'—')}</span></div>
+      <div class="pc-row"><span class="k">Обжалование</span><span>Напишите в поддержку</span></div>` : ''}
+    ${hist.length ? `<div class="pc-history"><div class="section-title">История аватарок</div>${hist.map(a=>`<div class="h-item"><img src="${a.url||a}"><span style="font-size:11px;color:#8a7d80">${a.time?fmtDate(a.time):''}</span></div>`).join('')}</div>` : ''}
+    ${!isOwner ? `<div style="margin-top:10px">
+      <button class="btn small ghost" onclick="reportAccount('${login}')">⚠️ Пожаловаться на аккаунт</button>
+    </div>` : ''}
+    <div style="margin-top:14px"><button class="btn ghost small" onclick="closeModal('profileModal')">Закрыть</button></div>
+  `;
+  document.getElementById('profileModal').classList.add('active');
 }
 
 /* ПРОФИЛЬ */
@@ -590,12 +791,20 @@ function renderProfile(){
     ? u.numbers.map(n=>`<div style="color:#e8c65a">${escapeHtml(n)}</div>`).join('')
     : `<div style="color:#8a7d80">${escapeHtml(u.phone||'')}</div>`;
 
+  const myTx = txsCache.filter(t=>t.login === currentUser.login);
+  const txHtml = myTx.length ? myTx.map(t=>`
+    <div class="script-card">
+      <h4>${escapeHtml(t.txNumber)} — ${t.amount} ₽</h4>
+      <div class="desc">${fmtDate(t.time)} · Статус: <b>${t.status==='approved'?'Оплачено':t.status==='rejected'?'Отклонено':t.status==='expired'?'Просрочено':'Ожидает'}</b></div>
+    </div>
+  `).join('') : '<div style="color:#8a7d80;font-size:13px">Транзакций пока нет</div>';
+
   area.innerHTML = `<div class="panel">
     <div class="card">
       <div class="profile-head">
-        <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||u.login)[0].toUpperCase()}</div>
+        ${avatarHtml(u)}
         <div class="pinfo">
-          <h2>${escapeHtml(u.nickname||u.login)} ${u.verified?'<span class="verified">✔</span>':''}</h2>
+          <h2 onclick="openProfileCard('${u.login}')" style="cursor:pointer">${escapeHtml(u.nickname||u.login)} ${u.verified?'<span class="verified">✔</span>':''}</h2>
           <p>@${u.login} · логин изменить нельзя</p>
           <p>${u.admin?'<span class="tag gold">АДМИНИСТРАТОР</span>':''} ${u.licensed?'<span class="tag ok">ЛИЦЕНЗИЯ</span>':''}</p>
         </div>
@@ -620,12 +829,28 @@ function renderProfile(){
           ${u.bg?`<button class="btn small ghost" style="margin-top:6px" onclick="removeBg()">🗑 Удалить фон</button>`:''}
         </div>
       </div>
+      <div class="field"><label><input type="checkbox" id="pShowPhone" ${u.showPhone!==false?'checked':''}> Показывать номер телефона в карточке профиля</label></div>
       <button class="btn" onclick="saveProfile()">Сохранить</button>
     </div>
 
     <div class="card">
       <h3>Сторисы (до 3)</h3>
       <div class="stories" id="storiesBox"></div>
+    </div>
+
+    <div class="card">
+      <h3>💳 Транзакции</h3>
+      ${txHtml}
+    </div>
+
+    <div class="card">
+      <h3>📉 Списания</h3>
+      ${myTx.filter(t=>t.amount>0).length ? myTx.map(t=>`
+        <div class="script-card">
+          <h4>−${t.amount} ₽ · ${escapeHtml(t.txNumber)}</h4>
+          <div class="desc">${fmtDate(t.time)} · ${t.status==='approved'?'Оплачено':t.status==='rejected'?'Отклонено':'Ожидает'}</div>
+        </div>
+      `).join('') : '<div style="color:#8a7d80;font-size:13px">Списаний нет</div>'}
     </div>
   </div>`;
   renderStories();
@@ -634,8 +859,11 @@ function uploadAvatar(inp){
   const f = inp.files[0]; if(!f) return;
   const r = new FileReader();
   r.onload = async ()=>{
+    const hist = (currentUser.avatarHistory||[]).slice();
+    if(currentUser.avatar) hist.push({url:currentUser.avatar, time:Date.now()});
     currentUser.avatar = r.result;
-    try{ await updateDoc(doc(db,'users',currentUser.login), {avatar:r.result}); }catch(e){}
+    currentUser.avatarHistory = hist;
+    try{ await updateDoc(doc(db,'users',currentUser.login), {avatar:r.result, avatarHistory:hist}); }catch(e){}
     renderProfile(); toast('Аватарка обновлена');
   };
   r.readAsDataURL(f);
@@ -667,9 +895,11 @@ async function removeBg(){
 async function saveProfile(){
   const nick = document.getElementById('pNick').value.trim();
   const bio = document.getElementById('pBio').value;
+  const showPhone = document.getElementById('pShowPhone').checked;
   if(nick) currentUser.nickname = nick;
   currentUser.bio = bio;
-  try{ await updateDoc(doc(db,'users',currentUser.login), {nickname:currentUser.nickname, bio}); }catch(e){}
+  currentUser.showPhone = showPhone;
+  try{ await updateDoc(doc(db,'users',currentUser.login), {nickname:currentUser.nickname, bio, showPhone}); }catch(e){}
   toast('Профиль сохранён');
   renderChatList();
 }
@@ -833,18 +1063,17 @@ function renderLicense(){
   area.innerHTML = `<div class="panel">
     <div class="card" style="text-align:center">
       <h3>💳 Лицензия Script|Exsut</h3>
-      <div class="license-wrap">
-        <div class="card3d">
-          <div class="inner">
-            <div class="face">
-              <div class="chip"></div>
-              <div class="gold">ЛИЦЕНЗИЯ ВЫДАЁТСЯ<br>ТОЛЬКО ЧЕРЕЗ АДМИН-ПАНЕЛЬ</div>
-              <div class="green">Script|Exsut</div>
-            </div>
-            <div class="face back">
-              <div class="gold">ДОСТУП К ПУБЛИКАЦИИ<br>MM2 СКРИПТОВ</div>
-              <div class="green">${LICENSE_PRICE} ₽ / навсегда</div>
-            </div>
+      <div class="license-wrap" style="display:flex;flex-direction:column;align-items:center;gap:18px;padding:20px 0">
+        <div class="pay-card">
+          <div class="pay-chip"></div>
+          <div class="pay-num">${CARD_NUMBER}</div>
+          <div class="pay-row">
+            <div><div class="k">Банк</div><div>${CARD_BANK}</div></div>
+            <div><div class="k">Получатель</div><div>${CARD_NAME}</div></div>
+          </div>
+          <div class="pay-row">
+            <div class="pay-gold">ЛИЦЕНЗИЯ ВЫДАЁТСЯ ТОЛЬКО ЧЕРЕЗ АДМИН-ПАНЕЛЬ</div>
+            <div class="pay-green">${LICENSE_PRICE} ₽ / навсегда</div>
           </div>
         </div>
         <button class="btn gold" style="width:auto;padding:14px 40px" onclick="renderBuyPanel()">Купить лицензию</button>
@@ -857,17 +1086,25 @@ function renderBuyPanel(){
   const box = document.getElementById('buyPanel');
   box.innerHTML = `<div class="card">
     <h3>Оплата лицензии</h3>
-    <p style="font-size:14px;margin-bottom:8px">Номер карты: <b style="color:#e8c65a;font-size:16px">${CARD_NUMBER}</b></p>
-    <p style="font-size:14px;margin-bottom:4px">Банк: ${CARD_BANK}</p>
-    <p style="font-size:14px;margin-bottom:12px">Получатель: ${CARD_NAME}</p>
-    <div style="background:#120c13;border:1px solid #2a1a22;border-radius:10px;padding:12px;font-size:13px;color:#b9a3a6;margin-bottom:12px">
-      Инструкция: переведите ${LICENSE_PRICE} ₽ на карту, затем прикрепите фото перевода, укажите номер транзакции и нажмите «Подтвердить перевод».
+    <div class="pay-box">
+      <p style="font-size:14px;margin-bottom:8px">Номер карты: <b style="color:#e8c65a;font-size:16px">${CARD_NUMBER}</b></p>
+      <p style="font-size:14px;margin-bottom:4px">Банк: ${CARD_BANK}</p>
+      <p style="font-size:14px;margin-bottom:12px">Получатель: ${CARD_NAME}</p>
+      <div style="background:#120c13;border:1px solid #2a1a22;border-radius:10px;padding:12px;font-size:13px;color:#b9a3a6;margin-bottom:12px">
+        Инструкция: переведите ${LICENSE_PRICE} ₽ на карту, затем прикрепите фото перевода, укажите номер транзакции и нажмите «Подтвердить перевод».
+      </div>
+      <div class="field"><label>Номер транзакции</label><input id="txNumber" placeholder="например: 123456789"></div>
+      <div class="field"><label>Фото перевода</label><input type="file" accept="image/*" id="txPhoto"></div>
+      <button class="btn" onclick="submitTx()">Подтвердить перевод</button>
+      <div id="txStatus" class="pay-status" style="display:none"></div>
     </div>
-    <div class="field"><label>Номер транзакции</label><input id="txNumber" placeholder="например: 123456789"></div>
-    <div class="field"><label>Фото перевода</label><input type="file" accept="image/*" id="txPhoto"></div>
-    <button class="btn" onclick="submitTx()">Подтвердить перевод</button>
-    <div id="txStatus" style="margin-top:12px"></div>
   </div>`;
+}
+function nextTxNumber(){
+  const used = new Set(txsCache.map(t=>+String(t.txNumber).replace(/\D/g,'')).filter(Boolean));
+  let n = TX_START_NUMBER;
+  while(used.has(n)) n++;
+  return '№'+n;
 }
 function submitTx(){
   const num = document.getElementById('txNumber').value.trim();
@@ -876,17 +1113,58 @@ function submitTx(){
   if(!ph){ toast('Прикрепите фото перевода'); return; }
   const r = new FileReader();
   r.onload = async ()=>{
+    const txNum = nextTxNumber();
+    const now = Date.now();
+    const expiresAt = now + PAY_TIMEOUT_MIN*60*1000;
+    const tx = {
+      login: currentUser.login,
+      amount: LICENSE_PRICE,
+      txNumber: txNum,
+      photo: r.result,
+      status:'pending',
+      time: now,
+      expiresAt
+    };
     try{
-      await addDoc(collection(db,'txs'), {
-        login: currentUser.login, amount: LICENSE_PRICE,
-        txNumber: num, photo: r.result,
-        status:'pending', time: Date.now()
-      });
-      document.getElementById('txStatus').innerHTML = `<div style="color:#e8c65a;font-size:13px">Обновляем данные, ждём ответа администратора о одобрении лицензии…</div>`;
-      toast('Транзакция отправлена');
-    }catch(e){ toast('Ошибка: '+e.message); }
+      const ref = await addDoc(collection(db,'txs'), tx);
+      currentTx = {id:ref.id, ...tx};
+      txsCache.push({id:ref.id, ...tx});
+    }catch(e){
+      currentTx = {...tx};
+    }
+    startPayTimer(txNum, expiresAt);
+    const st = document.getElementById('txStatus');
+    st.style.display='block';
+    st.className='pay-status';
+    st.innerHTML = `Транзакция <b>${txNum}</b> создана. Статус: <b>Ожидает</b>.<div class="pay-timer" id="payTimer">15:00</div>`;
+    toast('Транзакция отправлена');
   };
   r.readAsDataURL(ph);
+}
+function startPayTimer(txNum, expiresAt){
+  if(payTimer) clearInterval(payTimer);
+  const timerEl = document.getElementById('payTimer');
+  if(!timerEl) return;
+  const tick = ()=>{
+    const left = Math.max(0, expiresAt - Date.now());
+    const m = Math.floor(left/60000);
+    const s = Math.floor((left%60000)/1000);
+    timerEl.textContent = `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    if(left<=0){
+      clearInterval(payTimer); payTimer = null;
+      timerEl.classList.add('expired');
+      timerEl.textContent = '00:00';
+      if(currentTx && currentTx.id){
+        updateDoc(doc(db,'txs',currentTx.id), {status:'expired'}).catch(()=>{});
+        currentTx.status = 'expired';
+      }
+      const st = document.getElementById('txStatus');
+      if(st){ st.className='pay-status expired'; st.innerHTML = `Транзакция <b>${txNum}</b> просрочена (15 минут истекли).`; }
+      toast('Время оплаты истекло');
+    }
+  };
+  tick();
+  payTimer = setInterval(tick, 1000);
 }
 
 /* НАСТРОЙКИ */
@@ -902,6 +1180,9 @@ function renderSettings(){
       <div class="field">
         <label><input type="checkbox" id="setWrite" ${u.canWrite?'checked':''}> Разрешить писать сообщения</label>
       </div>
+      <div class="field">
+        <label><input type="checkbox" id="setShowPhone" ${u.showPhone!==false?'checked':''}> Показывать номер телефона</label>
+      </div>
       <button class="btn" onclick="saveSettings()">Сохранить настройки</button>
     </div>
     <div class="card">
@@ -913,7 +1194,8 @@ function renderSettings(){
 async function saveSettings(){
   currentUser.canCall = document.getElementById('setCall').checked;
   currentUser.canWrite = document.getElementById('setWrite').checked;
-  try{ await updateDoc(doc(db,'users',currentUser.login), {canCall:currentUser.canCall, canWrite:currentUser.canWrite}); }catch(e){}
+  currentUser.showPhone = document.getElementById('setShowPhone').checked;
+  try{ await updateDoc(doc(db,'users',currentUser.login), {canCall:currentUser.canCall, canWrite:currentUser.canWrite, showPhone:currentUser.showPhone}); }catch(e){}
   toast('Настройки сохранены');
 }
 
@@ -924,7 +1206,15 @@ function renderAdmin(){
   const pendingScripts = scriptsCache.filter(s=>!s.approved);
   const approvedScripts = scriptsCache.filter(s=>s.approved);
   const pendingTx = txsCache.filter(t=>t.status==='pending');
+  const pendingReports = reportsCache.filter(r=>r.status==='pending');
   const allUsers = Object.values(usersCache);
+
+  // группируем жалобы на аккаунты
+  const accByTarget = {};
+  accountReportsCache.forEach(r=>{
+    accByTarget[r.target] = accByTarget[r.target] || [];
+    accByTarget[r.target].push(r);
+  });
 
   area.innerHTML = `<div class="panel">
     <div class="card">
@@ -953,6 +1243,72 @@ function renderAdmin(){
     </div>
 
     <div class="card">
+      <h3>🚩 Жалобы на аккаунты (${accountReportsCache.length})</h3>
+      ${Object.keys(accByTarget).length ? Object.keys(accByTarget).map(login=>{
+        const list = accByTarget[login];
+        const pending = list.filter(x=>x.status==='pending').length;
+        const u = usersCache[login] || {};
+        const flag = list.length >= 3 ? '<span class="tag bad">ПРОВЕРКА (3+)</span>' : '';
+        const isBlocked = u.blocked || (u.blockUntil && u.blockUntil > Date.now());
+        return `<div class="script-card">
+          <h4>@${escapeHtml(login)} ${flag} ${isBlocked?'<span class="tag bad">БЛОК</span>':''}</h4>
+          <div class="desc">Всего жалоб: <b>${list.length}</b> · Ожидают: <b>${pending}</b></div>
+          ${list.map(r=>`
+            <div style="border-top:1px solid #2a1a22;padding:8px 0;font-size:12px">
+              <div>Причина: <b>${escapeHtml(r.reason)}</b> · от @${escapeHtml(r.reporter)} · ${fmtDate(r.time)}</div>
+              <div>Статус: <b>${r.status==='pending'?'Ожидает':r.status==='reviewed'?'Рассмотрено':'Отклонено'}</b></div>
+            </div>
+          `).join('')}
+          <div style="margin-top:8px">
+            <button class="btn small" onclick="adminBlockTemp('${login}')">⏳ Временная блокировка</button>
+            <button class="btn small ghost" onclick="adminMarkReportsReviewed('${login}')">✅ Отметить рассмотренными</button>
+          </div>
+        </div>`;
+      }).join('') : '<div style="color:#8a7d80;font-size:13px">Жалоб на аккаунты нет</div>'}
+    </div>
+
+    <div class="card">
+      <h3>⚠️ Жалобы на сообщения (${pendingReports.length})</h3>
+      ${pendingReports.length
+        ? pendingReports.map(r=>`
+          <div class="script-card">
+            <h4>Жалоба от @${escapeHtml(r.reporter)} на @${escapeHtml(r.from)}</h4>
+            <div class="desc">Причина: <b>${escapeHtml(r.reason)}</b> · ${fmtDate(r.time)}</div>
+            <div class="code">${escapeHtml(r.text)}</div>
+            <button class="btn small" onclick="viewReportedMsg('${r.id}')">👁 Просмотреть (в журнал)</button>
+            <button class="btn small gold" onclick="adminBanFromReport('${r.id}','${r.from}')">Забанить автора</button>
+            <button class="btn small ghost" onclick="rejectReport('${r.id}')">Отклонить</button>
+          </div>
+        `).join('')
+        : '<div style="color:#8a7d80;font-size:13px">Жалоб нет</div>'}
+    </div>
+
+    <div class="card">
+      <h3>📝 Журнал модерации (${modLogsCache.length})</h3>
+      ${modLogsCache.length ? modLogsCache.slice(-20).reverse().map(l=>`
+        <div class="script-card">
+          <h4>${escapeHtml(l.moderator)} — ${escapeHtml(l.action)}</h4>
+          <div class="desc">${fmtDate(l.time)} · Автор: @${escapeHtml(l.author||l.target||'')}</div>
+          <div class="code">${escapeHtml(l.text||l.reason||'')}</div>
+        </div>
+      `).join('') : '<div style="color:#8a7d80;font-size:13px">Журнал пуст</div>'}
+    </div>
+
+    <div class="card">
+      <h3>📞 Звонки (${callsCache.length})</h3>
+      ${callsCache.length ? callsCache.slice(-20).reverse().map(c=>`
+        <div class="script-card">
+          <h4>@${escapeHtml(c.from)} → @${escapeHtml(c.to)} · ${c.type==='video'?'Видео':'Аудио'}</h4>
+          <div class="desc">${fmtDate(c.time)} · Статус: ${escapeHtml(c.status||'')}</div>
+          ${c.recording ? `
+            <video controls src="${c.recording}" style="max-width:240px;border-radius:8px;margin-bottom:8px"></video>
+            <button class="btn small" onclick="downloadRecording('${c.id}')">⬇ Скачать запись</button>
+          ` : '<div style="color:#8a7d80;font-size:12px">Записи нет</div>'}
+        </div>
+      `).join('') : '<div style="color:#8a7d80;font-size:13px">Звонков пока нет</div>'}
+    </div>
+
+    <div class="card">
       <h3>📜 Заявки на скрипты (${pendingScripts.length})</h3>
       ${pendingScripts.length? pendingScripts.map(s=>`
         <div class="script-card">
@@ -970,8 +1326,8 @@ function renderAdmin(){
       <h3>💳 Транзакции игроков (${pendingTx.length})</h3>
       ${pendingTx.length? pendingTx.map(t=>`
         <div class="script-card">
-          <h4>@${escapeHtml(t.login)} — ${t.amount} ₽</h4>
-          <div class="desc">Транзакция №${escapeHtml(t.txNumber)}</div>
+          <h4>${escapeHtml(t.txNumber)} — @${escapeHtml(t.login)} — ${t.amount} ₽</h4>
+          <div class="desc">Оплата: ${escapeHtml(t.txNumber)} · Статус: ${t.status==='approved'?'Оплачено':t.status==='rejected'?'Отклонено':t.status==='expired'?'Просрочено':'Ожидает'}</div>
           <img src="${t.photo}" style="max-width:200px;border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="showImg('${t.photo}')">
           <button class="btn small gold" onclick="approveTx('${t.id}')">Подтвердить (деньги пришли)</button>
           <button class="btn small ghost" onclick="rejectTx('${t.id}')">Перевод не пришёл</button>
@@ -1005,6 +1361,8 @@ function renderAdmin(){
         <div>📜 Скриптов: <b>${scriptsCache.length}</b></div>
         <div>⏳ Заявок: <b>${pendingScripts.length}</b></div>
         <div>🧾 Транзакций: <b>${txsCache.length}</b></div>
+        <div>⚠️ Жалоб: <b>${pendingReports.length}</b></div>
+        <div>📞 Звонков: <b>${callsCache.length}</b></div>
       </div>
     </div>
 
@@ -1046,6 +1404,82 @@ async function adminBlock(login){
   if(!usersCache[login] || usersCache[login].admin) return;
   try{ await updateDoc(doc(db,'users',login), {blocked: !usersCache[login].blocked}); }catch(e){}
   renderAdmin();
+}
+async function adminBlockTemp(login){
+  if(!usersCache[login] || usersCache[login].admin) return;
+  const hours = prompt('На сколько часов заблокировать @'+login+'? (например 24)');
+  if(!hours) return;
+  const reason = prompt('Причина блокировки:');
+  if(!reason) return;
+  const until = Date.now() + (+hours)*3600*1000;
+  try{
+    await updateDoc(doc(db,'users',login), {
+      blocked: true,
+      blockReason: reason,
+      blockUntil: until,
+      blockedBy: currentUser.login
+    });
+    const inbox = (usersCache[login].inbox||[]);
+    inbox.push({
+      text: `Ваш аккаунт заблокирован до ${fmtDate(until)}. Причина: ${reason}. Обжалование: напишите в поддержку.`,
+      time: Date.now(), read:false
+    });
+    await updateDoc(doc(db,'users',login), {inbox}).catch(()=>{});
+    await addDoc(collection(db,'modLogs'), {
+      moderator: currentUser.login,
+      action: 'temp_block',
+      target: login,
+      reason,
+      until,
+      time: Date.now()
+    });
+    toast('Временная блокировка выдана');
+    renderAdmin();
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function adminMarkReportsReviewed(login){
+  const list = accountReportsCache.filter(r=>r.target===login && r.status==='pending');
+  for(const r of list){
+    try{ await updateDoc(doc(db,'accountReports',r.id), {status:'reviewed', moderator: currentUser.login}); }catch(e){}
+  }
+  toast('Жалобы отмечены рассмотренными');
+  renderAdmin();
+}
+async function viewReportedMsg(reportId){
+  const r = reportsCache.find(x=>x.id===reportId);
+  if(!r) return;
+  try{
+    await addDoc(collection(db,'modLogs'), {
+      moderator: currentUser.login,
+      action: 'view_message',
+      reportId,
+      author: r.from,
+      text: r.text,
+      time: Date.now()
+    });
+    if(usersCache[r.from]){
+      const inbox = usersCache[r.from].inbox || [];
+      inbox.push({text:'Ваше сообщение проверено модератором.', time:Date.now(), read:false});
+      await updateDoc(doc(db,'users',r.from), {inbox}).catch(()=>{});
+    }
+    toast('Просмотр зафиксирован в журнале');
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function adminBanFromReport(reportId, login){
+  if(!login || login===ADMIN_LOGIN) return;
+  try{
+    await updateDoc(doc(db,'users',login), {blocked:true});
+    await updateDoc(doc(db,'reports',reportId), {status:'resolved'});
+    toast('Пользователь @'+login+' заблокирован');
+    renderAdmin();
+  }catch(e){ toast('Ошибка: '+e.message); }
+}
+async function rejectReport(reportId){
+  try{
+    await updateDoc(doc(db,'reports',reportId), {status:'rejected'});
+    toast('Жалоба отклонена');
+    renderAdmin();
+  }catch(e){ toast('Ошибка: '+e.message); }
 }
 async function adminDelete(login){
   if(!usersCache[login] || usersCache[login].admin) return;
@@ -1119,15 +1553,16 @@ document.querySelectorAll('.modal').forEach(m=>{
   m.addEventListener('click', e=>{ if(e.target===m) m.classList.remove('active'); });
 });
 
-/* ЭКСПОРТ ФУНКЦИЙ В WINDOW */
+/* ЭКСПОРТ ФУНКЦИЙ */
 Object.assign(window, {
   toggleAuth, unlockAnon, applyAnon, doRegister, doLogin, logout,
-  renderSearch, addFriend, openChat, sendMsg, editMsg, delMsg,
-  attachPhoto, showImg, closeModal, toggleVoice, startCall, toggleMute, endCall,
+  renderSearch, addFriend, openChat, sendMsg, editMsg, delMsg, reportMsg, reportAccount,
+  attachPhoto, showImg, closeModal, toggleVoice, startCall, toggleMute, endCall, downloadRecording,
   uploadAvatar, uploadBg, removeAvatar, removeBg, saveProfile, renderStories,
   addStory, removeStory, publishScript, copyScript, useScript, deleteOwnScript,
   renderBuyPanel, submitTx, saveSettings,
   adminLicense, adminUnlicense, adminVerify, adminBlock, adminDelete,
+  adminBlockTemp, adminMarkReportsReviewed, viewReportedMsg, adminBanFromReport, rejectReport,
   approveScript, rejectScript, adminDeleteScript, approveTx, rejectTx,
-  adminBroadcast, adminFind, adminExport, switchView
+  adminBroadcast, adminFind, adminExport, switchView, openProfileCard
 });
