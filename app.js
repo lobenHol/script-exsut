@@ -1,8 +1,8 @@
 /* ============================================================
-   КОНФИГ FIREBASE (актуальный для проекта script-exsut)
+   КОНФИГ FIREBASE (исправленный apiKey)
    ============================================================ */
 const firebaseConfig = {
-  apiKey: "AIzaSyCcjleYfaIRKLm2p8Oc7M7SmwWEZ0pc0fQ",
+  apiKey: "AIzaSyCcjleYfaiRKLm2p8Oc7M7SmwWEZOpc0fQ",
   authDomain: "script-exsut.firebaseapp.com",
   projectId: "script-exsut",
   storageBucket: "script-exsut.firebasestorage.app",
