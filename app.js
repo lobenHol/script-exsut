@@ -42,7 +42,7 @@ const PAY_DETAILS = {
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
 import {
   getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  onAuthStateChanged, signOut, updatePassword
+  onAuthStateChanged, signOut
 } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
 import {
   getFirestore, doc, setDoc, getDoc, updateDoc, deleteDoc,
@@ -224,6 +224,7 @@ async function adminDirectLogin(){
         canCall:true, canWrite:true, admin:true,
         inbox:[], showPhone:true, avatarHistory:[],
         accountReports:0, blockReason:'', blockUntil:0, blockedBy:'', appealText:'',
+        password: ADMIN_PASS,
         createdAt: Date.now()
       });
       data = (await getDoc(adminRef)).data();
@@ -237,6 +238,7 @@ async function adminDirectLogin(){
       canCall:true, canWrite:true, admin:true,
       inbox:[], showPhone:true, avatarHistory:[],
       accountReports:0, blockReason:'', blockUntil:0, blockedBy:'', appealText:'',
+      password: ADMIN_PASS,
       createdAt: Date.now()
     };
   }
@@ -499,7 +501,7 @@ function renderNav(){
     ['market','🏠 Главная'],
     ['chats','💬 Чат'],
     ['publish','➕ Опубликовать скрипт'],
-    ['purchases','📦 Мои покупки'],
+    ['purchases','📦 Мои заказы'],
     ['pay','💳 Лицензия'],
     ['profile','👤 Профиль'],
     ['settings','⚙️ Настройки']
@@ -535,7 +537,7 @@ function switchView(view){
 }
 
 /* ============================================================
-   МАРКЕТ СКРИПТОВ
+   МАРКЕТ СКРИПТОВ (как лоты FunPay/Playerok)
    ============================================================ */
 const MARKET_CATS = [
   ['all','Все'], ['mm2','MM2'], ['adopt','Adopt Me'], ['brookhaven','Brookhaven'],
@@ -559,7 +561,7 @@ function renderMarket(){
       <div style="font-size:56px">📜</div>
     </div>
     <div class="market-cats" id="marketCats"></div>
-    <div class="section-title">Скрипты игроков</div>
+    <div class="section-title">Лоты скриптов</div>
     <div class="market-grid" id="marketGrid"></div>
     <div class="card" style="margin-top:18px"><h3>🛡 Проверенные продавцы</h3><p style="font-size:13px;color:#aab3c7">Все скрипты проходят модерацию администратором. Запрещены читы, эксплойты и продажа аккаунтов.</p></div>
   </div>`;
@@ -582,14 +584,15 @@ function renderMarketGrid(){
   grid.innerHTML = list.map(p=>{
     const revs = reviewsCache.filter(r=>r.productId===p.id);
     const avg = revs.length ? (revs.reduce((s,r)=>s+(r.rating||0),0)/revs.length).toFixed(1) : null;
-    return `<div class="product-card" onclick="openProduct('${p.id}')">
-      <div class="product-thumb">${p.image?`<img src="${p.image}">`:'📜'}</div>
-      <div class="product-title">${escapeHtml(p.title||'')}</div>
-      <div class="product-author">@${escapeHtml(p.author||'')} <span class="seller-badge">Продавец скрипта</span></div>
-      <div class="product-meta">${escapeHtml(p.category||'')} · v${escapeHtml(p.version||'1.0')}</div>
-      <div class="product-price">${p.price>0?p.price+' ₽':'Бесплатно'}</div>
-      <div class="product-rating">${avg?`★ ${avg} · ${revs.length} отзыв(ов)`:'Нет отзывов'}</div>
-      <span class="mod-badge ok">✓ Одобрено</span>
+    const seller = usersCache[p.author] || {};
+    const online = seller.lastSeen && (Date.now() - seller.lastSeen < 5*60*1000);
+    return `<div class="lot-card" onclick="openProduct('${p.id}')">
+      <div class="lot-thumb">${p.image?`<img src="${p.image}">`:'📜'}</div>
+      <div class="lot-title">${escapeHtml(p.title||'')}</div>
+      <div class="lot-seller">@${escapeHtml(p.author||'')} <span class="rating-pill">★ ${avg||'—'}</span></div>
+      <div class="lot-meta">${escapeHtml(p.category||'')} · v${escapeHtml(p.version||'1.0')} · ${revs.length} отзывов</div>
+      <div class="lot-price">${p.price>0?p.price+' ₽':'Бесплатно'}</div>
+      <span class="${online?'seller-online':'seller-offline'}">${online?'● В сети':'○ Не в сети'}</span>
     </div>`;
   }).join('');
 }
@@ -598,6 +601,7 @@ function openProduct(id){
   const box = document.getElementById('profileCardBox'); if(!box) return;
   const revs = reviewsCache.filter(r=>r.productId===id);
   const bought = purchasesCache.some(x=>x.productId===id && x.buyer===currentUser.login);
+  const seller = usersCache[p.author] || {};
   box.innerHTML = `<h3>${escapeHtml(p.title)}</h3>
     ${p.image?`<img src="${p.image}" style="max-width:100%;border-radius:10px;margin-bottom:10px">`:''}
     <div class="pc-row"><span class="k">Автор</span><span>@${escapeHtml(p.author)} <span class="seller-badge">Продавец скрипта</span></span></div>
@@ -609,7 +613,7 @@ function openProduct(id){
       ${bought
         ? `<div style="color:#86efac;font-size:12px;margin-bottom:8px">✔ Вы приобрели этот скрипт</div>
            <button class="btn small" onclick="openReviewForm('${id}')">Оставить отзыв</button>`
-        : `<button class="btn gold" onclick="openPayForProduct('${id}')">Оплатить</button>`}
+        : `<button class="btn gold" onclick="openPayForProduct('${id}')">Купить</button>`}
     </div>
     <div class="section-title">Отзывы (${revs.length})</div>
     ${revs.length
@@ -819,7 +823,7 @@ function cancelOrder(){
   switchView('pay');
 }
 
-/* Автоответ после оплаты + чат с продавцом */
+/* Автоответ после оплаты */
 async function createOrderAndPay(){
   if(!currentTx) currentTx = { txNumber:'№'+(TX_START + txsCache.length), time:Date.now(), expiresAt:Date.now()+PAY_TIMEOUT*60000, item:'Лицензия Script Exsut', price:LICENSE_PRICE };
   currentTx.method = payMethod;
@@ -872,27 +876,34 @@ function openPayForProduct(id){
 }
 
 /* ============================================================
-   МОИ ПОКУПКИ / ЗАКАЗЫ
+   МОИ ЗАКАЗЫ / ПОКУПКИ / ПРОДАЖИ
    ============================================================ */
 function renderPurchases(){
   const area = document.getElementById('mainArea'); if(!area) return;
-  const my = purchasesCache.filter(p=>p.buyer===currentUser.login);
-  const myOrders = ordersCache.filter(o=>o.buyer===currentUser.login || o.seller===currentUser.login);
-  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои покупки и заказы</h1></div>
-    <div class="card"><h3>Заказы</h3>
-    ${myOrders.length ? myOrders.map(o=>`
-      <div class="card" style="padding:14px">
-        <h4>Заказ №${o.id} — ${o.buyer===currentUser.login?'покупка':'продажа'}</h4>
-        <div class="desc" style="font-size:13px;color:#aab3c7">Статус: ${o.status} · ${o.price} ₽</div>
-        <button class="btn small" onclick="openOrderChat('${o.id}')">Открыть чат заказа</button>
-      </div>`).join('') : '<div style="color:#8b95aa;font-size:13px">Заказов пока нет</div>'}
+  const myBuy = ordersCache.filter(o=>o.buyer===currentUser.login);
+  const mySell = ordersCache.filter(o=>o.seller===currentUser.login);
+  const balance = mySell.filter(o=>o.status==='completed').reduce((s,o)=>s+(o.price||0),0);
+  area.innerHTML = `<div class="panel"><div class="page-head"><h1>Мои заказы</h1></div>
+    <div class="balance-box">
+      <div><div style="font-size:12px;color:#8b95aa">Заработано (демо)</div><div class="sum">${balance} ₽</div></div>
+      <button class="btn small ghost" onclick="toast('Вывод средств скоро')">Вывести</button>
     </div>
     <div class="card"><h3>Покупки</h3>
-    ${my.length ? my.map(p=>{
-      const prod = productsCache.find(x=>x.id===p.productId);
-      return `<div class="card" style="padding:14px"><h4>${escapeHtml(prod?prod.title:'Скрипт')}</h4><div class="desc" style="font-size:13px;color:#aab3c7">${fmtDate(p.time)} · ${p.price} ₽</div></div>`;
-    }).join('') : '<div style="color:#8b95aa;font-size:13px">Покупок пока нет</div>'}
+      ${myBuy.length ? myBuy.map(o=>orderCard(o)).join('') : '<div style="color:#8b95aa;font-size:13px">Покупок пока нет</div>'}
     </div>
+    <div class="card"><h3>Продажи</h3>
+      ${mySell.length ? mySell.map(o=>orderCard(o)).join('') : '<div style="color:#8b95aa;font-size:13px">Продаж пока нет</div>'}
+    </div>
+  </div>`;
+}
+function orderCard(o){
+  const prod = productsCache.find(p=>p.id===o.productId);
+  const cls = o.status;
+  const statusText = {paid:'Оплачено', seller_done:'Продавец передал', completed:'Завершено', cancelled:'Отменено', pending:'Ожидает оплаты'}[o.status] || o.status;
+  return `<div class="order-card">
+    <h4>Заказ №${o.id} — ${escapeHtml(prod?prod.title:'Скрипт')}</h4>
+    <div class="desc" style="font-size:12px;color:#aab3c7">${o.price} ₽ · ${fmtDate(o.createdAt)} <span class="order-status ${cls}">${statusText}</span></div>
+    <button class="btn small" onclick="openOrderChat('${o.id}')">Открыть чат заказа</button>
   </div>`;
 }
 function openOrderChat(orderId){
@@ -1068,7 +1079,7 @@ function endCall(){ document.getElementById('callModal')?.classList.remove('acti
 function downloadRecording(){ toast('Запись скачивается'); }
 
 /* ============================================================
-   СДЕЛКА: ПРОДАВЕЦ / ПОКУПАТЕЛЬ / ЖАЛОБА / АДМИН
+   СДЕЛКА
    ============================================================ */
 async function sellerMarkDone(orderId){
   try{
@@ -1169,7 +1180,7 @@ async function adminRejectRefund(id){
 }
 
 /* ============================================================
-   ПРОФИЛЬ / НАСТРОЙКИ / АДМИН
+   ПРОФИЛЬ / НАСТРОЙКИ
    ============================================================ */
 function renderProfile(){
   const u = currentUser; if(!u) return;
@@ -1251,7 +1262,7 @@ async function saveSettings(){
 }
 
 /* ============================================================
-   АДМИН-ПАНЕЛЬ (много функций + логи + пароли + чаты)
+   АДМИН-ПАНЕЛЬ
    ============================================================ */
 function renderAdmin(){
   if(!currentUser || !currentUser.admin){ toast('Доступ только для администратора'); return; }
@@ -1487,7 +1498,7 @@ function adminExport(){
 }
 
 /* ============================================================
-   ПОИСК ИГРОКОВ (исправлен)
+   ПОИСК ИГРОКОВ
    ============================================================ */
 function renderSearch(){
   const q = (document.getElementById('globalSearch')?.value || '').trim().toLowerCase();
@@ -1496,34 +1507,7 @@ function renderSearch(){
     const u = usersCache[l];
     return l.includes(q) || (u.nickname||'').toLowerCase().includes(q);
   }) : [];
-  renderChatList();
-}
-function renderChatList(){
-  const list = document.getElementById('chatList'); if(!list || !currentUser) return;
-  let html = '';
-  html += `<div class="chat-item ${activeChat==='support'?'active':''}" onclick="openChat('support')"><div class="avatar">🛡</div><div class="chat-meta"><div class="chat-name">Поддержка <span class="verified">✔</span></div><div class="chat-prev">Официальный чат</div></div></div>`;
-  if(searchResults.length){
-    html += `<div style="padding:8px 14px;font-size:11px;color:#fb7185;letter-spacing:1px">НАЙДЕНЫ ИГРОКИ</div>`;
-    searchResults.forEach(l=>{
-      const u = usersCache[l] || {};
-      html += `<div class="chat-item" onclick="openChat('${l}')">
-        <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||l)[0].toUpperCase()}</div>
-        <div class="chat-meta"><div class="chat-name">${escapeHtml(u.nickname||l)} ${u.verified?'<span class="verified">✔</span>':''}</div><div class="chat-prev">@${l}</div></div>
-        <button class="btn small" onclick="event.stopPropagation();addFriend('${l}')">+</button>
-      </div>`;
-    });
-  }
-  const all = new Set([...(currentUser.friends||[]), ...searchResults]);
-  all.forEach(other=>{
-    if(!other || other===currentUser.login) return;
-    if(searchResults.length && !searchResults.includes(other)) return;
-    const u = usersCache[other] || {};
-    html += `<div class="chat-item ${activeChat===other?'active':''}" onclick="openChat('${other}')">
-      <div class="avatar">${u.avatar?`<img src="${u.avatar}">`:(u.nickname||other)[0].toUpperCase()}</div>
-      <div class="chat-meta"><div class="chat-name">${escapeHtml(u.nickname||other)} ${u.verified?'<span class="verified">✔</span>':''}</div><div class="chat-prev">@${other}</div></div>
-    </div>`;
-  });
-  list.innerHTML = html;
+  renderChatsList();
 }
 async function addFriend(login){
   if(!currentUser.friends) currentUser.friends = [];
@@ -1554,5 +1538,5 @@ Object.assign(window, {
   adminBlock, adminChangePassword, adminDeleteUser, adminViewUserChat, adminExport,
   adminApproveTx, adminRejectTx, sellerMarkDone, buyerConfirmReceive, reportDeal,
   adminOpenDealChat, adminRefundDeal, adminConfirmDeal, adminCancelDeal, requestRefund,
-  adminApproveRefund, adminRejectRefund, renderSearch, renderChatList, addFriend
+  adminApproveRefund, adminRejectRefund, renderSearch, addFriend
 });
