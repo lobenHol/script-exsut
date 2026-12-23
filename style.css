@@ -258,3 +258,15 @@ th{color:#fb7185;font-size:11px;text-transform:uppercase;letter-spacing:1px}
 @media(max-width:420px){
   .market-grid{grid-template-columns:1fr}
 }
+/* ===== ДОПОЛНЕНИЯ ДЛЯ АДМИНКИ И МАРКЕТА СКРИПТОВ ===== */
+.admin-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.admin-tabs button{padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:#aab3c7;font-size:13px;cursor:pointer}
+.admin-tabs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.log-row{font-size:12px;padding:8px 10px;border-bottom:1px solid var(--line);display:flex;gap:10px;flex-wrap:wrap}
+.log-row b{color:#fff}
+.chat-view{background:#0b0e15;border:1px solid var(--line);border-radius:12px;padding:12px;max-height:260px;overflow-y:auto;font-size:13px;margin-top:8px}
+.chat-view .m{margin-bottom:6px}
+.chat-view .m b{color:#fb7185}
+.pw-table{font-family:Consolas,monospace;font-size:12px}
+.pw-table td{color:#fca5a5}
+.seller-badge{display:inline-block;padding:2px 8px;border-radius:10px;font-size:10px;background:#1b1030;color:#c4b5fd;border:1px solid #3b2a6b}
